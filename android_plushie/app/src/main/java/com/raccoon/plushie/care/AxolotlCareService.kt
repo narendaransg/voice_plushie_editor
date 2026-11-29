@@ -46,7 +46,7 @@ class AxolotlCareService : Service() {
                 axolotlAffection = nextBond
             )
             prefs.save(updated)
-            postLiveNotification(nextHunger, nextBond, updated.streakDays)
+            postLiveNotification(nextHunger, nextBond, updated.focusStreakDays)
             sendBroadcast(Intent(ACTION_CARE_UPDATED).setPackage(packageName))
             handler.postDelayed(this, 45_000L)
         }
@@ -75,14 +75,14 @@ class AxolotlCareService : Service() {
                 val cur = PlushiePrefs(this).loadInitial()
                 if (cur.careAlertsEnabled) {
                     active = true
-                    startForeground(NOTIF_ID, buildLiveNotification(cur.axolotlHunger, cur.axolotlAffection, cur.streakDays))
+                    startForeground(NOTIF_ID, buildLiveNotification(cur.axolotlHunger, cur.axolotlAffection, cur.focusStreakDays))
                 }
                 return START_STICKY
             }
             else -> {
                 val cur = PlushiePrefs(this).loadInitial()
                 active = true
-                startForeground(NOTIF_ID, buildLiveNotification(cur.axolotlHunger, cur.axolotlAffection, cur.streakDays))
+                startForeground(NOTIF_ID, buildLiveNotification(cur.axolotlHunger, cur.axolotlAffection, cur.focusStreakDays))
                 handler.removeCallbacks(careTickRunnable)
                 handler.postDelayed(careTickRunnable, 45_000L)
                 return START_STICKY

@@ -1,15 +1,25 @@
 package com.raccoon.plushie
 
+import android.Manifest
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,9 +34,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +44,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
@@ -63,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,43 +82,71 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.audio.SaveRoomSoundEffects
+import com.raccoon.plushie.care.AxolotlCareService
 import com.raccoon.plushie.data.Biome
+import com.raccoon.plushie.data.BotanicalCatalog
 import com.raccoon.plushie.data.CompletedEventRecord
+import com.raccoon.plushie.data.DarkChocTier
 import com.raccoon.plushie.data.ForestPlot
+import com.raccoon.plushie.data.HabitatCatalog
+import com.raccoon.plushie.data.HabitatSpec
+import com.raccoon.plushie.data.LevelPropCatalog
+import com.raccoon.plushie.data.PetSpec
 import com.raccoon.plushie.data.PlushieState
 import com.raccoon.plushie.data.PlushieStorage
 import com.raccoon.plushie.data.ProgressionCatalog
+import com.raccoon.plushie.data.ReRewardCatalog
+import com.raccoon.plushie.data.ReRewardItem
+import com.raccoon.plushie.data.RewardPropSpec
 import com.raccoon.plushie.data.SanctuaryMode
 import com.raccoon.plushie.data.TodoItem
 import com.raccoon.plushie.data.TreeSpecies
+import com.raccoon.plushie.data.defaultNineGardenPlots
 import com.raccoon.plushie.overlay.LeonOverlayService
-import com.raccoon.plushie.service.ContainmentService
 import com.raccoon.plushie.poster.RemotePosterRepository
 import com.raccoon.plushie.poster.SaveRoomPoster
+import com.raccoon.plushie.sensors.SensorRig
+import com.raccoon.plushie.service.ContainmentService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.random.Random
+
+// TEMP_TEST_FEATURE: Set ENABLE_QA_LAB = false and strip QA lab blocks once testing completes
+private const val ENABLE_QA_LAB = true
 
 private enum class AppSection(val title: String) {
     HOME("Save Room"),
     SANCTUARY("Pet & Forest"),
-    LEVELS("20-Lv Loop"),
-    REELS_FRIENDS("Reels & Friends"),
+    MARKETPLACE("Marketplace"),
+    RE_VAULT("RE Rewards"),
+    MOTIVATION("Motivation"),
+    LEVELS("30-Lv Loop"),
+    REELS_FRIENDS("Reels & Stats"),
     HISTORY("History"),
-    SETTINGS("Settings & Perms")
+    SETTINGS("Settings & Perms"),
+    LAB("QA Test Lab")
 }
 
 private val SaveRoomDarkScheme = darkColorScheme(
@@ -141,17 +179,9 @@ private fun hasUsageAccess(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return@runCatching false
         @Suppress("DEPRECATION")
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
         } else {
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
         }
         if (mode == AppOpsManager.MODE_ALLOWED) return@runCatching true
         if (mode == AppOpsManager.MODE_DEFAULT) {
@@ -167,6 +197,12 @@ private fun hasUsageAccess(context: Context): Boolean {
 private fun nowTimeLabel(): String =
     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
 
+private fun todayKey(): String =
+    SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+
+private fun todayDayOfMonth(): Int =
+    Calendar.getInstance().get(Calendar.DAY_OF_MONTH).coerceIn(1, 31)
+
 @Composable
 private fun drawableIdOrZero(context: Context, name: String): Int =
     context.resources.getIdentifier(name, "drawable", context.packageName)
@@ -177,24 +213,52 @@ private fun PetSpriteFrame(
     stage: Int,
     moodHappy: Boolean,
     breach: Boolean,
+    roaming: Boolean,
+    cheering: Boolean = false,
     animTick: Int,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val candidates = remember(petPrefix, stage, moodHappy, breach, animTick) {
+    val safeStage = stage.coerceIn(1, 3)
+
+    val candidates = remember(petPrefix, safeStage, moodHappy, breach, roaming, cheering, animTick) {
         if (breach) {
-            listOf("${petPrefix}_breach_${((animTick % 3) + 1).toString().padStart(2, '0')}", "${petPrefix}_breach_01")
-        } else {
-            val moodIdx = if (moodHappy) 2 else 1
-            val evoFrame = ((stage.coerceIn(1, 3) - 1) * 3) + moodIdx
-            val moveFrame = ((stage.coerceIn(1, 3) - 1) * 2) + ((animTick % 2) + 1)
             listOf(
-                "${petPrefix}_evo_${evoFrame.toString().padStart(2, '0')}",
-                "${petPrefix}_move_${moveFrame.toString().padStart(2, '0')}",
+                "${petPrefix}_breach_${((animTick % 3) + 1).toString().padStart(2, '0')}",
+                "${petPrefix}_breach_01"
+            )
+        } else if (cheering) {
+            val shortName = petPrefix.substringAfterLast("_")
+            val cheerFrame = ((animTick % 3) + 1).toString().padStart(2, '0')
+            val evoCode = (((safeStage - 1) * 3) + 2).coerceIn(1, 9).toString().padStart(2, '0')
+            listOf(
+                "sheet_${shortName}_cheer_${cheerFrame}",
+                "sheet_axolotl_cheer_${cheerFrame}",
+                "${petPrefix}_evo_${evoCode}",
                 "${petPrefix}_evo_01"
             )
+        } else {
+            val ageSliceStart = ((safeStage - 1) * 2) + 1
+            val frameCode = (ageSliceStart + (animTick % 2)).toString().padStart(2, '0')
+            val evoCode = (((safeStage - 1) * 3) + (if (moodHappy) 2 else 1)).coerceIn(1, 9).toString().padStart(2, '0')
+
+            if (roaming) {
+                listOf(
+                    "${petPrefix}_swim_${frameCode}",
+                    "${petPrefix}_move_${frameCode}",
+                    "${petPrefix}_evo_${evoCode}",
+                    "${petPrefix}_evo_01"
+                )
+            } else {
+                listOf(
+                    "${petPrefix}_evo_${evoCode}",
+                    "${petPrefix}_move_${frameCode}",
+                    "${petPrefix}_evo_01"
+                )
+            }
         }
     }
+
     val resId = candidates.firstNotNullOfOrNull { name ->
         drawableIdOrZero(context, name).takeIf { it != 0 }
     } ?: 0
@@ -212,9 +276,11 @@ private fun PetSpriteFrame(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = if (breach) "!" else "St.$stage",
+                text = if (breach) "BREACH" else "St.$safeStage",
                 color = if (breach) Color(0xFFFF5C6C) else Color(0xFF39D98A),
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -228,16 +294,37 @@ private fun TreeSpriteFrame(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val prefix = plot.species.prefix
-    val stage = plot.stage
-    val candidates = remember(prefix, stage, breach, animTick) {
+    val sp = plot.species
+    if (sp == null) {
+        Box(
+            modifier = modifier.background(Color(0xFF16211C), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Empty Slot", color = Color(0xFF7D9389), fontSize = 11.sp, maxLines = 1, softWrap = false)
+        }
+        return
+    }
+    val prefix = sp.prefix
+    val safeStage = plot.stage.coerceIn(1, 4)
+
+    // Youngest sapling is strictly mapped to _growth_01 and _anim_01/_anim_02
+    val candidates = remember(prefix, safeStage, breach, animTick) {
         if (breach) {
-            listOf("${prefix}_breach_${((animTick % 3) + 1).toString().padStart(2, '0')}", "${prefix}_breach_01")
-        } else {
-            val animFrame = ((stage.coerceIn(1, 4) - 1) * 2).coerceAtMost(4) + ((animTick % 2) + 1)
             listOf(
-                "${prefix}_growth_${stage.coerceIn(1, 4).toString().padStart(2, '0')}",
-                "${prefix}_anim_${animFrame.toString().padStart(2, '0')}",
+                "${prefix}_breach_${((animTick % 3) + 1).toString().padStart(2, '0')}",
+                "${prefix}_breach_01"
+            )
+        } else if (safeStage == 1) {
+            val sproutAnim = ((animTick % 2) + 1).toString().padStart(2, '0')
+            listOf(
+                "${prefix}_growth_01",
+                "${prefix}_anim_${sproutAnim}"
+            )
+        } else {
+            val animNum = (((safeStage - 1) * 2).coerceAtMost(5) + (animTick % 2)).coerceIn(1, 6)
+            listOf(
+                "${prefix}_growth_${safeStage.toString().padStart(2, '0')}",
+                "${prefix}_anim_${animNum.toString().padStart(2, '0')}",
                 "${prefix}_growth_01"
             )
         }
@@ -258,7 +345,7 @@ private fun TreeSpriteFrame(
             modifier = modifier.background(Color(0xFF1A2A22), RoundedCornerShape(12.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text("Lv${plot.stage}", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold)
+            Text("St.$safeStage", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         }
     }
 }
@@ -267,20 +354,38 @@ private fun TreeSpriteFrame(
 private fun HabitatBackdrop(
     mode: SanctuaryMode,
     biome: Biome,
+    activeHabitat: HabitatSpec,
+    saveRoomBackdrop: Boolean,
+    breach: Boolean,
+    nightOps: Boolean,
+    attachedProps: List<RewardPropSpec>,
+    activePetId: String,
+    activeSpeciesId: String?,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val resName = when (mode) {
-        SanctuaryMode.FOREST -> "bg_forest_day_meadow"
-        SanctuaryMode.PET_ROOM -> when (biome) {
-            Biome.WATER -> "bg_habitat_water_tank"
-            Biome.AIR -> "bg_habitat_air_roost"
-            Biome.LAND -> "bg_habitat_land_terrarium"
-        }
+    val resName = when {
+        breach -> "bg_night_ops"
+        mode == SanctuaryMode.FOREST -> if (saveRoomBackdrop || nightOps) "bg_forest_night_starlight" else "bg_forest_day_meadow"
+        else -> activeHabitat.drawableName
     }
     val resId = drawableIdOrZero(context, resName)
+    val borderCol = when {
+        breach -> Color(0xFFFF5C6C)
+        saveRoomBackdrop -> Color(0xFFE5B54B)
+        else -> Color(0xFF283B32)
+    }
+
+    val matchingProps = remember(attachedProps, mode, activePetId, activeSpeciesId) {
+        attachedProps.filter { p ->
+            if (mode == SanctuaryMode.PET_ROOM) p.fitsPet(activePetId) else p.fitsSpecies(activeSpeciesId)
+        }.take(4)
+    }
+
     Box(
-        modifier = modifier.background(Color(0xFF0E1613), RoundedCornerShape(14.dp)),
+        modifier = modifier
+            .background(Color(0xFF0E1613), RoundedCornerShape(14.dp))
+            .border(if (breach || saveRoomBackdrop) 2.dp else 1.dp, borderCol, RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (resId != 0) {
@@ -291,6 +396,53 @@ private fun HabitatBackdrop(
                 modifier = Modifier.fillMaxSize()
             )
         }
+        if (nightOps || breach) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(if (breach) Color(0x33FF2A40) else Color(0x2E070D0A))
+            )
+        }
+        matchingProps.forEachIndexed { idx, prop ->
+            val pRes = drawableIdOrZero(context, prop.drawableName)
+            if (pRes != 0) {
+                val align = when (idx) {
+                    0 -> Alignment.BottomStart
+                    1 -> Alignment.BottomEnd
+                    2 -> Alignment.TopEnd
+                    else -> Alignment.TopStart
+                }
+                Image(
+                    painter = painterResource(pRes),
+                    contentDescription = prop.title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .align(align)
+                        .padding(8.dp)
+                        .size(30.dp)
+                        .background(Color(0xA60E1613), RoundedCornerShape(6.dp))
+                        .padding(3.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopResourceStrip(state: PlushieState) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF101814))
+            .border(1.dp, Color(0xFF1F2E27))
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("FP ${state.focusPoints}", color = Color(0xFFE5B54B), fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Text("Herbs ${state.greenHerbsCount}", color = Color(0xFF39D98A), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        Text("Sprays ${state.firstAidSpraysCount}", color = Color(0xFFFF7A88), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+        Text("Ribbons ${state.inkRibbonsCount}", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
     }
 }
 
@@ -303,6 +455,9 @@ fun SaveRoomApp() {
     val soundEffects = remember { SaveRoomSoundEffects(context) }
 
     var state by remember { mutableStateOf(PlushieStorage.load(context)) }
+    val visibleSections = remember {
+        if (ENABLE_QA_LAB) AppSection.entries else AppSection.entries.filterNot { it == AppSection.LAB }
+    }
     var section by remember { mutableStateOf(AppSection.HOME) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
@@ -310,6 +465,15 @@ fun SaveRoomApp() {
     var remainingSeconds by remember { mutableIntStateOf(25 * 60) }
     var animTick by remember { mutableIntStateOf(0) }
     var newTaskTitle by remember { mutableStateOf("") }
+    var passcodeDraft by remember { mutableStateOf("") }
+    var lowLightNightOps by remember { mutableStateOf(false) }
+    var inkStampVisible by remember { mutableStateOf(false) }
+    var sensorStatus by remember { mutableStateOf("Sensors ready: hold face-down 1.5s to lock, tilt or shake") }
+    var tiltRoll by remember { mutableFloatStateOf(0f) }
+    var tiltPitch by remember { mutableFloatStateOf(0f) }
+    var squeezeScale by remember { mutableFloatStateOf(1f) }
+    var activePoster by remember { mutableStateOf<SaveRoomPoster?>(null) }
+
     var petNameDraft by remember(state.activePetId, state.petCustomNames) {
         val currentPet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
         mutableStateOf(currentPet?.let { state.petCustomNames[it.id].orEmpty() } ?: "")
@@ -317,21 +481,18 @@ fun SaveRoomApp() {
 
     var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var usageGranted by remember { mutableStateOf(hasUsageAccess(context)) }
-
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                overlayGranted = Settings.canDrawOverlays(context)
-                usageGranted = hasUsageAccess(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    var notifGranted by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            } else true
+        )
     }
 
-    DisposableEffect(Unit) {
-        onDispose { soundEffects.release() }
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifGranted = granted
     }
 
     fun updateState(transform: (PlushieState) -> PlushieState) {
@@ -340,14 +501,251 @@ fun SaveRoomApp() {
         PlushieStorage.save(context, updated)
     }
 
+    fun triggerInkRibbonLedger() {
+        soundEffects.playTypewriterSave()
+        inkStampVisible = true
+        scope.launch {
+            delay(1300L)
+            inkStampVisible = false
+        }
+    }
+
+    val stravaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            triggerInkRibbonLedger()
+            updateState { s ->
+                s.copy(
+                    stravaProofUri = uri.toString(),
+                    levelOutdoorDone = true,
+                    activeCalendarDays = s.activeCalendarDays + todayDayOfMonth()
+                )
+            }
+            scope.launch { snackbarHostState.showSnackbar("Strava workout proof attached — outdoor step complete!") }
+        }
+    }
+
+    fun syncContainmentLock(startFocus: Boolean) {
+        val targets = ArrayList(
+            (state.blockedPackages + listOf("com.instagram.android", "com.google.android.youtube"))
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        )
+        updateState { it.copy(isTimerRunning = startFocus, timerModeBreak = false) }
+        if (startFocus && !hasUsageAccess(context)) {
+            context.startActivity(
+                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            return
+        }
+        val intent = Intent(context, ContainmentService::class.java).apply {
+            action = if (startFocus) ContainmentService.ACTION_START_LOCK else ContainmentService.ACTION_STOP_LOCK
+            if (startFocus) putStringArrayListExtra(ContainmentService.EXTRA_BLOCKED_PKGS, targets)
+        }
+        context.startService(intent)
+    }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(usageGranted, overlayGranted) {
+        if (usageGranted && overlayGranted) {
+            runCatching {
+                context.startService(
+                    Intent(context, ContainmentService::class.java).apply {
+                        action = ContainmentService.ACTION_START_LOCK
+                        putStringArrayListExtra(
+                            ContainmentService.EXTRA_BLOCKED_PKGS,
+                            ArrayList((state.blockedPackages + listOf("com.instagram.android", "com.google.android.youtube")).distinct())
+                        )
+                    }
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(state.careAlertsEnabled, notifGranted) {
+        if (state.careAlertsEnabled && notifGranted) {
+            runCatching {
+                context.startService(
+                    Intent(context, AxolotlCareService::class.java).apply {
+                        action = AxolotlCareService.ACTION_START_CARE
+                    }
+                )
+            }
+        }
+    }
+
+    fun cureBreachWithSupply(useSpray: Boolean) {
+        val isBreach = state.breachAlertActive || state.breachActive
+        if (!isBreach) return
+        if (useSpray && state.firstAidSpraysCount > 0) {
+            soundEffects.playHerbChime()
+            TaskAlarmScheduler.cancelBreachNotification(context)
+            updateState { s ->
+                s.copy(
+                    firstAidSpraysCount = (s.firstAidSpraysCount - 1).coerceAtLeast(0),
+                    breachAlertActive = false,
+                    breachActive = false,
+                    infectedUntilMs = 0L,
+                    axolotlHunger = (s.axolotlHunger + 20).coerceAtMost(100),
+                    axolotlAffection = (s.axolotlAffection + 15).coerceAtMost(100)
+                )
+            }
+            scope.launch { snackbarHostState.showSnackbar("First Aid Spray administered — care & feeding restored!") }
+        } else if (!useSpray && state.greenHerbsCount > 0) {
+            soundEffects.playHerbChime()
+            TaskAlarmScheduler.cancelBreachNotification(context)
+            updateState { s ->
+                s.copy(
+                    greenHerbsCount = (s.greenHerbsCount - 1).coerceAtLeast(0),
+                    breachAlertActive = false,
+                    breachActive = false,
+                    infectedUntilMs = 0L,
+                    axolotlAffection = (s.axolotlAffection + 10).coerceAtMost(100)
+                )
+            }
+            scope.launch { snackbarHostState.showSnackbar("Green Herb applied — quarantine lifted!") }
+        }
+    }
+
+    fun consumeDarkChoc(tier: DarkChocTier) {
+        val count = state.darkChocInventory[tier.id] ?: 0
+        if (count <= 0) return
+        if (tier == DarkChocTier.CHOC_100) soundEffects.playRareChoc() else soundEffects.playHerbChime()
+        if (tier == DarkChocTier.CHOC_99 || tier == DarkChocTier.CHOC_100) {
+            TaskAlarmScheduler.cancelBreachNotification(context)
+        }
+        updateState { s ->
+            val nextInv = s.darkChocInventory.toMutableMap().apply {
+                val rem = (count - 1).coerceAtLeast(0)
+                if (rem == 0) remove(tier.id) else put(tier.id, rem)
+            }
+            val selIdx = s.selectedGardenIndex.coerceIn(0, 8)
+            val nextGrid = if (tier == DarkChocTier.CHOC_85) {
+                s.gardenPlots9.mapIndexed { i, p ->
+                    if (i == selIdx && p.species != null && p.stage < 4) p.copy(sessionsCompleted = p.sessionsCompleted + 2, stageOverride = null) else p
+                }
+            } else s.gardenPlots9
+
+            s.copy(
+                darkChocInventory = nextInv,
+                focusPoints = s.focusPoints + when (tier) {
+                    DarkChocTier.CHOC_70 -> 40
+                    DarkChocTier.CHOC_99 -> 65
+                    DarkChocTier.CHOC_100 -> 150
+                    else -> 0
+                },
+                axolotlHunger = if (tier == DarkChocTier.CHOC_55) (s.axolotlHunger + 20).coerceAtMost(100) else s.axolotlHunger,
+                axolotlAffection = if (tier == DarkChocTier.CHOC_55) (s.axolotlAffection + 15).coerceAtMost(100) else s.axolotlAffection,
+                inkRibbonsCount = if (tier == DarkChocTier.CHOC_99) s.inkRibbonsCount + 1 else s.inkRibbonsCount,
+                firstAidSpraysCount = if (tier == DarkChocTier.CHOC_100) s.firstAidSpraysCount + 1 else s.firstAidSpraysCount,
+                focusStreakDays = if (tier == DarkChocTier.CHOC_100) s.focusStreakDays + 1 else s.focusStreakDays,
+                breachAlertActive = if (tier == DarkChocTier.CHOC_99 || tier == DarkChocTier.CHOC_100) false else s.breachAlertActive,
+                breachActive = if (tier == DarkChocTier.CHOC_99 || tier == DarkChocTier.CHOC_100) false else s.breachActive,
+                gardenPlots9 = nextGrid,
+                latestUnlockTip = "Consumed ${tier.title}: ${tier.buffText}"
+            )
+        }
+        scope.launch { snackbarHostState.showSnackbar("Used ${tier.title}: ${tier.buffText}") }
+    }
+
+    val sensorRig = remember(context) {
+        SensorRig(
+            context = context,
+            onShakeDetected = {
+                squeezeScale = 0.84f
+                animTick += 1
+                soundEffects.playPetSqueeze()
+                val breachNow = state.breachAlertActive || state.breachActive
+                updateState { s ->
+                    val bondGain = if (breachNow) 0 else if ("bandana" in s.attachedPropIds) 4 else 3
+                    s.copy(
+                        squeezeCount = s.squeezeCount + 1,
+                        axolotlAffection = (s.axolotlAffection + bondGain).coerceIn(0, 100)
+                    )
+                }
+                sensorStatus = "Shake — plushie squeezed & perked up!"
+            },
+            onFaceDownChanged = { faceDown ->
+                if (faceDown && !timerRunning) {
+                    timerRunning = true
+                    syncContainmentLock(true)
+                    triggerInkRibbonLedger()
+                    sensorStatus = "Sustained face-down — Focus & lock started!"
+                } else {
+                    sensorStatus = if (faceDown) "Face-down focus active" else "Device upright"
+                }
+            },
+            onLowLightChanged = { lowLight ->
+                lowLightNightOps = lowLight
+                sensorStatus = if (lowLight) "Low light (<12 lux) — Night-Ops active" else "Standard room lighting"
+            },
+            onTiltChanged = { pitch, roll ->
+                tiltPitch = pitch.coerceIn(-1f, 1f)
+                tiltRoll = roll.coerceIn(-1f, 1f)
+                if (kotlin.math.abs(pitch) > 0.25f || kotlin.math.abs(roll) > 0.25f) {
+                    sensorStatus = "Tilt (${String.format("%.1f", roll)}, ${String.format("%.1f", pitch)})"
+                }
+            }
+        )
+    }
+
+    LaunchedEffect(Unit) {
+        activePoster = RemotePosterRepository.fetchActivePoster(context, 1)
+    }
+
+    LaunchedEffect(squeezeScale) {
+        if (squeezeScale != 1f) {
+            delay(180L)
+            squeezeScale = 1f
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, sensorRig) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    overlayGranted = Settings.canDrawOverlays(context)
+                    usageGranted = hasUsageAccess(context)
+                    val refreshed = PlushieStorage.load(context)
+                    if (
+                        refreshed.breachAlertActive != state.breachAlertActive ||
+                        refreshed.breachActive != state.breachActive ||
+                        refreshed.dailyReelsWatched != state.dailyReelsWatched ||
+                        refreshed.axolotlHunger != state.axolotlHunger
+                    ) {
+                        state = refreshed
+                    }
+                    sensorRig.start()
+                }
+                Lifecycle.Event.ON_PAUSE -> sensorRig.stop()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            sensorRig.stop()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { soundEffects.release() }
+    }
+
     fun setOverlayOptIn(enabled: Boolean) {
         if (enabled && !Settings.canDrawOverlays(context)) {
             updateState { it.copy(overlayEnabled = false) }
             context.startActivity(
-                Intent(
-                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:${context.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
             return
         }
@@ -357,32 +755,37 @@ fun SaveRoomApp() {
     }
 
     fun completeFocusSession(minutes: Int) {
-        val bonus = state.prestigeCycle * 25
-        val earned = (minutes * 2) + bonus
+        val habBonus = if (state.activeHabitatFor(state.activeBiome).affinityBuffText.contains("FP")) 5 else 0
+        val propBonus = (if ("hourglass" in state.attachedPropIds) 10 else 0) +
+            (if ("ribbon" in state.attachedPropIds) 15 else 0) +
+            (state.prestigeCycle * 25)
+        val earned = (minutes * 2) + habBonus + propBonus
+        val now = System.currentTimeMillis()
         val record = CompletedEventRecord(
-            id = "ev-${System.currentTimeMillis()}",
+            id = "ev-$now",
             label = "Focus Block (${minutes}m)",
             fpEarned = earned,
             timestampLabel = nowTimeLabel()
         )
         updateState { s ->
-            val updatedPlots = if (s.forestPlots.isNotEmpty()) {
-                val first = s.forestPlots.first().copy(sessionsCompleted = s.forestPlots.first().sessionsCompleted + 1)
-                listOf(first) + s.forestPlots.drop(1)
-            } else s.forestPlots
+            val selIdx = s.selectedGardenIndex.coerceIn(0, 8)
+            val nextGrid = s.gardenPlots9.mapIndexed { idx, p ->
+                if (idx == selIdx && p.species != null && p.stage < 4) {
+                    p.copy(sessionsCompleted = p.sessionsCompleted + 1, stageOverride = null)
+                } else p
+            }
             s.copy(
-                focusPoints = s.focusPoints + earned,
+                focusPoints = (s.focusPoints + earned).coerceAtLeast(0),
                 completedFocusSessions = s.completedFocusSessions + 1,
+                activeCalendarDays = s.activeCalendarDays + todayDayOfMonth(),
+                lastSessionTickMs = now,
                 levelFocusDone = true,
-                breachAlertActive = false,
-                forestPlots = updatedPlots,
+                gardenPlots9 = nextGrid,
                 history = listOf(record) + s.history
             )
         }
-        soundEffects.playHerbChime()
-        scope.launch {
-            snackbarHostState.showSnackbar("Session logged: +$earned FP")
-        }
+        triggerInkRibbonLedger()
+        scope.launch { snackbarHostState.showSnackbar("Session logged: +$earned FP") }
     }
 
     LaunchedEffect(timerRunning) {
@@ -393,6 +796,7 @@ fun SaveRoomApp() {
             } else {
                 timerRunning = false
                 remainingSeconds = 25 * 60
+                syncContainmentLock(false)
                 completeFocusSession(25)
             }
         }
@@ -408,9 +812,20 @@ fun SaveRoomApp() {
     if (!state.doorUnlocked) {
         EntryGateScreen(
             operatorName = state.operatorName,
+            passcode = passcodeDraft,
             onNameChange = { name -> updateState { it.copy(operatorName = name) } },
+            onPasscodeChange = { code -> passcodeDraft = code },
             onEnter = {
-                updateState { it.copy(doorUnlocked = true, overlayEnabled = false) }
+                updateState {
+                    it.copy(
+                        doorUnlocked = true,
+                        overlayEnabled = false,
+                        activeCalendarDays = it.activeCalendarDays + todayDayOfMonth(),
+                        lastSessionTickMs = System.currentTimeMillis()
+                    )
+                }
+                passcodeDraft = ""
+                triggerInkRibbonLedger()
                 soundEffects.playOpeningPunchline(state.voiceTtsEnabled)
             }
         )
@@ -421,20 +836,17 @@ fun SaveRoomApp() {
         drawerState = drawerState,
         drawerContent = {
             ModalDrawerSheet(drawerContainerColor = Color(0xFF121B17)) {
+                Text("SAVE ROOM PLUSHIE", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp), maxLines = 1, softWrap = false)
                 Text(
-                    text = "SAVE ROOM PLUSHIE",
-                    color = Color(0xFF39D98A),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(16.dp)
-                )
-                Text(
-                    text = "${state.operatorName} • ${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} • ${state.focusPoints} FP",
+                    text = "${state.operatorName.ifBlank { "Operator" }} • ${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} • ${state.focusPoints} FP",
                     color = Color(0xFFB5C7BE),
                     fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    maxLines = 1,
+                    softWrap = false
                 )
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                AppSection.entries.forEach { dest ->
+                visibleSections.forEach { dest ->
                     val selected = dest == section
                     Row(
                         modifier = Modifier
@@ -445,13 +857,15 @@ fun SaveRoomApp() {
                                 section = dest
                                 scope.launch { drawerState.close() }
                             }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = dest.title,
                             color = if (selected) Color(0xFF39D98A) else Color(0xFFEAF3EE),
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -459,7 +873,7 @@ fun SaveRoomApp() {
         }
     ) {
         Scaffold(
-            containerColor = Color(0xFF0B100E),
+            containerColor = if (lowLightNightOps) Color(0xFF070B09) else Color(0xFF0B100E),
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
@@ -477,7 +891,9 @@ fun SaveRoomApp() {
                             text = "${section.title} • ${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)}",
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFEAF3EE)
+                            color = Color(0xFFEAF3EE),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     },
                     actions = {
@@ -485,293 +901,872 @@ fun SaveRoomApp() {
                             text = "${state.focusPoints} FP",
                             color = Color(0xFFE5B54B),
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(end = 14.dp)
+                            modifier = Modifier.padding(end = 14.dp),
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 )
             }
         ) { innerPadding ->
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when (section) {
-                    AppSection.HOME -> MinimalHomeScreen(
-                        state = state,
-                        remainingSeconds = remainingSeconds,
-                        timerRunning = timerRunning,
-                        animTick = animTick,
-                        newTaskTitle = newTaskTitle,
-                        onNewTaskChange = { newTaskTitle = it },
-                        onToggleTimer = {
-                            soundEffects.playUiTap()
-                            timerRunning = !timerRunning
-                        },
-                        onCompleteNow = {
-                            timerRunning = false
-                            remainingSeconds = 25 * 60
-                            completeFocusSession(25)
-                        },
-                        onOpenSanctuary = {
-                            soundEffects.playUiTap()
-                            section = AppSection.SANCTUARY
-                        },
-                        onAddTask = {
-                            val clean = newTaskTitle.trim()
-                            if (clean.isNotEmpty()) {
-                                updateState { s ->
-                                    s.copy(tasks = s.tasks + TodoItem("t-${System.currentTimeMillis()}", clean, false))
-                                }
-                                newTaskTitle = ""
-                                soundEffects.playTypewriterSave()
-                            }
-                        },
-                        onToggleTask = { item ->
-                            val nowDone = !item.done
-                            updateState { s ->
-                                val nextTasks = s.tasks.map { if (it.id == item.id) it.copy(done = nowDone) else it }
-                                val nextHistory = if (nowDone) {
-                                    listOf(
-                                        CompletedEventRecord(
-                                            id = "ev-${System.currentTimeMillis()}",
-                                            label = "Task: ${item.title}",
-                                            fpEarned = 15,
-                                            timestampLabel = nowTimeLabel()
-                                        )
-                                    ) + s.history
-                                } else s.history
-                                s.copy(
-                                    tasks = nextTasks,
-                                    focusPoints = if (nowDone) s.focusPoints + 15 else s.focusPoints,
-                                    completedTasksCount = if (nowDone) s.completedTasksCount + 1 else s.completedTasksCount,
-                                    history = nextHistory
-                                )
-                            }
-                            if (nowDone) soundEffects.playTypewriterSave()
-                        },
-                        onRemoveTask = { target ->
-                            val idx = state.tasks.indexOfFirst { it.id == target.id }
-                            if (idx >= 0) {
-                                updateState { s -> s.copy(tasks = s.tasks.filterNot { it.id == target.id }) }
-                                soundEffects.playUiTap()
-                                scope.launch {
-                                    val res = snackbarHostState.showSnackbar(
-                                        message = "Removed: ${target.title}",
-                                        actionLabel = "Undo",
-                                        duration = SnackbarDuration.Short
-                                    )
-                                    if (res == SnackbarResult.ActionPerformed) {
+                TopResourceStrip(state = state)
+
+                Box(modifier = Modifier.fillMaxSize().weight(1f)) {
+                    when (section) {
+                        AppSection.HOME -> MinimalHomeScreen(
+                            state = state,
+                            activePoster = activePoster,
+                            sensorStatus = sensorStatus,
+                            lowLightNightOps = lowLightNightOps,
+                            remainingSeconds = remainingSeconds,
+                            timerRunning = timerRunning,
+                            animTick = animTick,
+                            newTaskTitle = newTaskTitle,
+                            onNewTaskChange = { newTaskTitle = it },
+                            onDismissGuide = { updateState { it.copy(firstTimeGuideDismissed = true) } },
+                            onClearUnlockTip = { updateState { it.copy(latestUnlockTip = "") } },
+                            onOpenMysteryBox = {
+                                val today = todayKey()
+                                if (state.lastMysteryBoxDayKey == today) {
+                                    scope.launch { snackbarHostState.showSnackbar("Today's Mystery Box already opened — return tomorrow!") }
+                                } else {
+                                    val roll = Random.nextInt(100)
+                                    val rewardDesc: String
+                                    if (roll < 5) {
+                                        soundEffects.playRareChoc()
+                                        rewardDesc = "MYTHIC DROP: 100% Pure Noir Cacao + 100 FP!"
                                         updateState { s ->
-                                            val list = s.tasks.toMutableList()
-                                            list.add(idx.coerceIn(0, list.size), target)
-                                            s.copy(tasks = list)
+                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_100", (get("choc_100") ?: 0) + 1) }
+                                            s.copy(
+                                                lastMysteryBoxDayKey = today,
+                                                lastMysteryBoxRewardText = rewardDesc,
+                                                focusPoints = s.focusPoints + 100,
+                                                darkChocInventory = nextC,
+                                                latestUnlockTip = "Mystery Box: $rewardDesc"
+                                            )
+                                        }
+                                    } else if (roll < 25) {
+                                        soundEffects.playMysteryBox()
+                                        rewardDesc = "85% Velvet Focus Chocolate + 1 Ink Ribbon!"
+                                        updateState { s ->
+                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_85", (get("choc_85") ?: 0) + 1) }
+                                            s.copy(
+                                                lastMysteryBoxDayKey = today,
+                                                lastMysteryBoxRewardText = rewardDesc,
+                                                inkRibbonsCount = s.inkRibbonsCount + 1,
+                                                darkChocInventory = nextC,
+                                                latestUnlockTip = "Mystery Box: $rewardDesc"
+                                            )
+                                        }
+                                    } else if (roll < 60) {
+                                        soundEffects.playMysteryBox()
+                                        rewardDesc = "+2 Green Herbs & 70% Bitter Save Chocolate!"
+                                        updateState { s ->
+                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_70", (get("choc_70") ?: 0) + 1) }
+                                            s.copy(
+                                                lastMysteryBoxDayKey = today,
+                                                lastMysteryBoxRewardText = rewardDesc,
+                                                greenHerbsCount = s.greenHerbsCount + 2,
+                                                darkChocInventory = nextC,
+                                                latestUnlockTip = "Mystery Box: $rewardDesc"
+                                            )
+                                        }
+                                    } else {
+                                        soundEffects.playMysteryBox()
+                                        rewardDesc = "+85 FP & 55% Cacao Reserve!"
+                                        updateState { s ->
+                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_55", (get("choc_55") ?: 0) + 1) }
+                                            s.copy(
+                                                lastMysteryBoxDayKey = today,
+                                                lastMysteryBoxRewardText = rewardDesc,
+                                                focusPoints = s.focusPoints + 85,
+                                                darkChocInventory = nextC,
+                                                latestUnlockTip = "Mystery Box: $rewardDesc"
+                                            )
+                                        }
+                                    }
+                                    scope.launch { snackbarHostState.showSnackbar("Mystery Box: $rewardDesc") }
+                                }
+                            },
+                            onToggleTimer = {
+                                soundEffects.playUiTap()
+                                val nextRunning = !timerRunning
+                                timerRunning = nextRunning
+                                syncContainmentLock(nextRunning)
+                            },
+                            onCompleteNow = {
+                                timerRunning = false
+                                remainingSeconds = 25 * 60
+                                syncContainmentLock(false)
+                                completeFocusSession(25)
+                            },
+                            onCureBreach = { useSpray -> cureBreachWithSupply(useSpray) },
+                            onOpenSanctuary = {
+                                soundEffects.playUiTap()
+                                section = AppSection.SANCTUARY
+                            },
+                            onAddTask = {
+                                val clean = newTaskTitle.trim()
+                                if (clean.isNotEmpty()) {
+                                    updateState { s ->
+                                        s.copy(tasks = s.tasks + TodoItem("t-${System.currentTimeMillis()}", clean, false))
+                                    }
+                                    newTaskTitle = ""
+                                    triggerInkRibbonLedger()
+                                }
+                            },
+                            onToggleTask = { item ->
+                                val nowDone = !item.done
+                                val taskBonus = if ("scholar" in state.attachedPropIds) 15 else 0
+                                val delta = 15 + taskBonus
+                                updateState { s ->
+                                    val nextTasks = s.tasks.map { if (it.id == item.id) it.copy(done = nowDone) else it }
+                                    val nextHistory = if (nowDone) {
+                                        listOf(
+                                            CompletedEventRecord(
+                                                id = "ev-${System.currentTimeMillis()}",
+                                                label = "Task: ${item.title}",
+                                                fpEarned = delta,
+                                                timestampLabel = nowTimeLabel()
+                                            )
+                                        ) + s.history
+                                    } else s.history
+                                    s.copy(
+                                        tasks = nextTasks,
+                                        focusPoints = (s.focusPoints + if (nowDone) delta else -delta).coerceAtLeast(0),
+                                        completedTasksCount = (s.completedTasksCount + if (nowDone) 1 else -1).coerceAtLeast(0),
+                                        history = nextHistory
+                                    )
+                                }
+                                if (nowDone) triggerInkRibbonLedger()
+                            },
+                            onRemoveTask = { target ->
+                                val idx = state.tasks.indexOfFirst { it.id == target.id }
+                                if (idx >= 0) {
+                                    updateState { s -> s.copy(tasks = s.tasks.filterNot { it.id == target.id }) }
+                                    soundEffects.playUiTap()
+                                    scope.launch {
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = "Removed: ${target.title}",
+                                            actionLabel = "Undo",
+                                            duration = SnackbarDuration.Short
+                                        )
+                                        if (res == SnackbarResult.ActionPerformed) {
+                                            updateState { s ->
+                                                val list = s.tasks.toMutableList()
+                                                list.add(idx.coerceIn(0, list.size), target)
+                                                s.copy(tasks = list)
+                                            }
                                         }
                                     }
                                 }
-                            }
-                        }
-                    )
-
-                    AppSection.SANCTUARY -> SanctuaryScreen(
-                        state = state,
-                        animTick = animTick,
-                        petNameDraft = petNameDraft,
-                        onPetNameDraftChange = { petNameDraft = it },
-                        onSwitchMode = { mode ->
-                            soundEffects.playUiTap()
-                            updateState { it.copy(sanctuaryMode = mode) }
-                        },
-                        onSelectBiome = { biome ->
-                            soundEffects.playUiTap()
-                            val firstInBiome = ProgressionCatalog.allPets.firstOrNull { it.biome == biome }
-                            updateState { s ->
-                                s.copy(
-                                    activeBiome = biome,
-                                    activePetId = if (firstInBiome != null && firstInBiome.id in s.unlockedPetIds) firstInBiome.id else s.activePetId
+                            },
+                            onScheduleAlarm = { item ->
+                                TaskAlarmScheduler.openSystemAlarmSet(context, item.title, System.currentTimeMillis() + 3_600_000L)
+                            },
+                            onScheduleCalendar = { item ->
+                                TaskAlarmScheduler.openCalendarInsert(
+                                    context,
+                                    item.title,
+                                    System.currentTimeMillis() + 3_600_000L,
+                                    state.linkedGmail.ifBlank { null }
                                 )
                             }
-                        },
-                        onSelectOrUnlockPet = { pet ->
-                            if (pet.id in state.unlockedPetIds) {
+                        )
+
+                        AppSection.SANCTUARY -> SanctuaryScreen(
+                            state = state,
+                            soundEffects = soundEffects,
+                            updateState = { fn -> updateState(fn) },
+                            lowLightNightOps = lowLightNightOps,
+                            animTick = animTick,
+                            squeezeScale = squeezeScale,
+                            tiltRoll = tiltRoll,
+                            tiltPitch = tiltPitch,
+                            petNameDraft = petNameDraft,
+                            onPetNameDraftChange = { petNameDraft = it },
+                            onCureBreach = { useSpray -> cureBreachWithSupply(useSpray) },
+                            onSwitchMode = { mode ->
                                 soundEffects.playUiTap()
-                                updateState { it.copy(activePetId = pet.id, activeBiome = pet.biome) }
-                            } else if (state.unlockedPetIds.size < state.maxPetSlots && state.focusPoints >= pet.unlockCostFp) {
-                                soundEffects.playHerbChime()
-                                val ev = CompletedEventRecord(
-                                    id = "ev-${System.currentTimeMillis()}",
-                                    label = "Unlocked ${pet.name}",
-                                    fpEarned = 0,
-                                    timestampLabel = nowTimeLabel()
-                                )
+                                updateState { it.copy(sanctuaryMode = mode) }
+                            },
+                            onToggleBackdrop = {
+                                soundEffects.playUiTap()
+                                updateState { it.copy(saveRoomBackdropMode = !it.saveRoomBackdropMode) }
+                            },
+                            onToggleRoaming = {
+                                soundEffects.playUiTap()
+                                updateState { it.copy(petRoamingEnabled = !it.petRoamingEnabled) }
+                            },
+                            onPetAndSqueeze = {
+                                if (state.breachAlertActive || state.breachActive) {
+                                    soundEffects.playBreachAlarm()
+                                    scope.launch { snackbarHostState.showSnackbar("Breach active! Cure with Green Herb or Spray first.") }
+                                } else {
+                                    squeezeScale = 0.84f
+                                    soundEffects.playPetSqueeze()
+                                    val affinityBonus = if (state.activeHabitatFor(state.activeBiome).affinityBuffText.contains("Bond")) 5 else 3
+                                    val outfitBonus = if ("bandana" in state.attachedPropIds || "mantle" in state.attachedPropIds) 2 else 0
+                                    updateState { s ->
+                                        s.copy(
+                                            squeezeCount = s.squeezeCount + 1,
+                                            axolotlAffection = (s.axolotlAffection + affinityBonus + outfitBonus).coerceIn(0, 100)
+                                        )
+                                    }
+                                }
+                            },
+                            onFeedPet = {
+                                if (state.breachAlertActive || state.breachActive) {
+                                    soundEffects.playBreachAlarm()
+                                    scope.launch { snackbarHostState.showSnackbar("Quarantine active — cure breach before feeding.") }
+                                } else if (state.focusPoints >= 10) {
+                                    soundEffects.playHerbChime()
+                                    updateState { s ->
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - 10).coerceAtLeast(0),
+                                            axolotlHunger = (s.axolotlHunger + 15).coerceIn(0, 100)
+                                        )
+                                    }
+                                }
+                            },
+                            onSelectBiome = { biome ->
+                                soundEffects.playUiTap()
+                                val firstInBiome = ProgressionCatalog.allPets.firstOrNull { it.biome == biome }
                                 updateState { s ->
                                     s.copy(
-                                        focusPoints = s.focusPoints - pet.unlockCostFp,
-                                        unlockedPetIds = s.unlockedPetIds + pet.id,
-                                        activePetId = pet.id,
-                                        activeBiome = pet.biome,
-                                        history = listOf(ev) + s.history
+                                        activeBiome = biome,
+                                        activePetId = if (firstInBiome != null && firstInBiome.id in s.unlockedPetIds) firstInBiome.id else s.activePetId
                                     )
                                 }
-                            }
-                        },
-                        onSavePetName = { petId ->
-                            if (state.canNamePets) {
-                                updateState { s ->
-                                    val map = s.petCustomNames.toMutableMap()
-                                    val clean = petNameDraft.trim()
-                                    if (clean.isEmpty()) map.remove(petId) else map[petId] = clean
-                                    s.copy(petCustomNames = map)
+                            },
+                            onSelectOrUnlockHabitat = { hab ->
+                                if (state.sanctuaryLevel < hab.unlockLevel) {
+                                    soundEffects.playUiTap()
+                                    scope.launch { snackbarHostState.showSnackbar("${hab.name} unlocks at Sanctuary Lv.${hab.unlockLevel}") }
+                                } else {
+                                    val firstClaim = hab.id !in state.claimedHabitatIds
+                                    soundEffects.playLevelUp()
+                                    updateState { s ->
+                                        s.copy(
+                                            activeHabitatByBiome = s.activeHabitatByBiome + (hab.biome.name to hab.id),
+                                            claimedHabitatIds = s.claimedHabitatIds + hab.id,
+                                            focusPoints = s.focusPoints + if (firstClaim) hab.rewardFp else 0,
+                                            greenHerbsCount = s.greenHerbsCount + if (firstClaim) hab.rewardHerbs else 0,
+                                            latestUnlockTip = if (firstClaim) "Unlocked ${hab.name}: ${hab.affinityBuffText}" else s.latestUnlockTip
+                                        )
+                                    }
+                                    if (firstClaim) {
+                                        scope.launch { snackbarHostState.showSnackbar("Unlocked ${hab.name}: +${hab.rewardFp} FP & +${hab.rewardHerbs} Herbs!") }
+                                    }
                                 }
-                                soundEffects.playTypewriterSave()
-                            }
-                        },
-                        onPlantTree = { species ->
-                            val cost = 60
-                            if (state.focusPoints >= cost) {
-                                soundEffects.playTreeGrow()
-                                val ev = CompletedEventRecord(
-                                    id = "ev-${System.currentTimeMillis()}",
-                                    label = "Planted ${species.displayName}",
-                                    fpEarned = 0,
-                                    timestampLabel = nowTimeLabel()
-                                )
+                            },
+                            onSelectOrUnlockPet = { pet ->
+                                if (pet.id in state.unlockedPetIds) {
+                                    soundEffects.playUiTap()
+                                    updateState { it.copy(activePetId = pet.id, activeBiome = pet.biome) }
+                                } else if (state.sanctuaryLevel >= pet.unlockLevel && state.focusPoints >= pet.unlockCostFp) {
+                                    soundEffects.playHerbChime()
+                                    val ev = CompletedEventRecord(
+                                        id = "ev-${System.currentTimeMillis()}",
+                                        label = "Unlocked ${pet.name}",
+                                        fpEarned = 0,
+                                        timestampLabel = nowTimeLabel()
+                                    )
+                                    updateState { s ->
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - pet.unlockCostFp).coerceAtLeast(0),
+                                            unlockedPetIds = s.unlockedPetIds + pet.id,
+                                            activePetId = pet.id,
+                                            activeBiome = pet.biome,
+                                            latestUnlockTip = "New Companion: ${pet.name} joined your ${pet.biome.label} sanctuary!",
+                                            history = listOf(ev) + s.history
+                                        )
+                                    }
+                                }
+                            },
+                            onSavePetName = { petId ->
+                                if (state.canNamePets) {
+                                    updateState { s ->
+                                        val map = s.petCustomNames.toMutableMap()
+                                        val clean = petNameDraft.trim()
+                                        if (clean.isEmpty()) map.remove(petId) else map[petId] = clean
+                                        s.copy(petCustomNames = map)
+                                    }
+                                    triggerInkRibbonLedger()
+                                }
+                            },
+                            onSelectPlotIndex = { idx ->
+                                soundEffects.playUiTap()
+                                val chosen = state.gardenPlots9.getOrNull(idx)
                                 updateState { s ->
                                     s.copy(
-                                        focusPoints = s.focusPoints - cost,
-                                        forestPlots = s.forestPlots + ForestPlot("plot-${System.currentTimeMillis()}", species, 1),
-                                        history = listOf(ev) + s.history
+                                        selectedGardenIndex = idx.coerceIn(0, 8),
+                                        selectedForestSpecies = chosen?.species ?: s.selectedForestSpecies
                                     )
                                 }
-                            }
-                        },
-                        onNurturePlot = { plotId ->
-                            val cost = 35
-                            if (state.focusPoints >= cost) {
-                                soundEffects.playTreeGrow()
-                                updateState { s ->
-                                    s.copy(
-                                        focusPoints = s.focusPoints - cost,
-                                        forestPlots = s.forestPlots.map {
-                                            if (it.id == plotId) it.copy(sessionsCompleted = it.sessionsCompleted + 1) else it
+                            },
+                            onPlantSaplingInSlot = { idx, species ->
+                                if (state.breachAlertActive || state.breachActive) {
+                                    soundEffects.playBreachAlarm()
+                                    scope.launch { snackbarHostState.showSnackbar("Cure breach before planting saplings.") }
+                                } else if (state.sanctuaryLevel < species.unlockLevel) {
+                                    scope.launch { snackbarHostState.showSnackbar("${species.displayName} unlocks at Lv.${species.unlockLevel}") }
+                                } else if (state.focusPoints >= species.plantCostFp) {
+                                    soundEffects.playTreeGrow()
+                                    updateState { s ->
+                                        val nextGrid = s.gardenPlots9.mapIndexed { i, p ->
+                                            if (i == idx) ForestPlot("g-$i-${System.currentTimeMillis()}", species, sessionsCompleted = 0) else p
                                         }
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - species.plantCostFp).coerceAtLeast(0),
+                                            selectedGardenIndex = idx,
+                                            selectedForestSpecies = species,
+                                            gardenPlots9 = nextGrid
+                                        )
+                                    }
+                                }
+                            },
+                            onNurtureSlot = { idx ->
+                                val target = state.gardenPlots9.getOrNull(idx) ?: return@SanctuaryScreen
+                                val cost = 30
+                                if (state.breachAlertActive || state.breachActive) {
+                                    soundEffects.playBreachAlarm()
+                                    scope.launch { snackbarHostState.showSnackbar("Quarantine active — cure breach before nurturing trees.") }
+                                } else if (target.species != null && target.stage < 4 && state.focusPoints >= cost) {
+                                    soundEffects.playTreeGrow()
+                                    val step = if ("scarf" in state.attachedPropIds) 2 else 1
+                                    updateState { s ->
+                                        val nextGrid = s.gardenPlots9.mapIndexed { i, p ->
+                                            if (i == idx) p.copy(sessionsCompleted = p.sessionsCompleted + step, stageOverride = null) else p
+                                        }
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - cost).coerceAtLeast(0),
+                                            lastSessionTickMs = System.currentTimeMillis(),
+                                            gardenPlots9 = nextGrid
+                                        )
+                                    }
+                                }
+                            },
+                            onHarvestAndSellGarden = {
+                                if (!state.allNineMature) return@SanctuaryScreen
+                                triggerInkRibbonLedger()
+                                val distinctCount = state.gardenPlots9.mapNotNull { it.species }.distinct().size
+                                val diversityBonus = if (distinctCount >= 4) 100 else 0
+                                val earnedFp = 240 + diversityBonus
+                                val ev = CompletedEventRecord(
+                                    id = "ev-${System.currentTimeMillis()}",
+                                    label = if (diversityBonus > 0) "Sold 3x3 Garden (Diversity +$earnedFp FP)" else "Sold Full 3x3 Garden (+$earnedFp FP)",
+                                    fpEarned = earnedFp,
+                                    timestampLabel = nowTimeLabel()
+                                )
+                                updateState { s ->
+                                    s.copy(
+                                        focusPoints = s.focusPoints + earnedFp,
+                                        greenHerbsCount = s.greenHerbsCount + 4,
+                                        firstAidSpraysCount = s.firstAidSpraysCount + if (diversityBonus > 0) 2 else 1,
+                                        inkRibbonsCount = s.inkRibbonsCount + 2,
+                                        gardenPlots9 = defaultNineGardenPlots(),
+                                        selectedGardenIndex = 0,
+                                        history = listOf(ev) + s.history
                                     )
                                 }
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Sold 3x3 Garden: +$earnedFp FP, +4 Herbs, +Spray & +2 Ribbons!")
+                                }
                             }
-                        }
-                    )
+                        )
 
-                    AppSection.LEVELS -> LevelsLoopScreen(
-                        state = state,
-                        onToggleOutdoorTask = {
-                            soundEffects.playTypewriterSave()
-                            updateState { it.copy(levelOutdoorDone = !it.levelOutdoorDone) }
-                        },
-                        onCompleteLevel = {
-                            val tpl = ProgressionCatalog.templateForLevel(state.sanctuaryLevel)
-                            val reward = tpl.baseFpReward + (state.prestigeCycle * 50)
-                            val completedLv = state.sanctuaryLevel
-                            val nextLv = completedLv + 1
-                            val ev = CompletedEventRecord(
-                                id = "ev-${System.currentTimeMillis()}",
-                                label = "Completed Lv.$completedLv (${tpl.title})",
-                                fpEarned = reward,
-                                timestampLabel = nowTimeLabel()
-                            )
-                            updateState { s ->
-                                s.copy(
-                                    sanctuaryLevel = nextLv,
-                                    focusPoints = s.focusPoints + reward,
-                                    levelFocusDone = false,
-                                    levelOutdoorDone = false,
-                                    history = listOf(ev) + s.history
+                        AppSection.MARKETPLACE -> MarketplaceScreen(
+                            state = state,
+                            onBuyProp = { prop ->
+                                if (prop.id in state.attachedPropIds) {
+                                    soundEffects.playUiTap()
+                                    updateState { it.copy(attachedPropIds = it.attachedPropIds - prop.id) }
+                                } else if (state.focusPoints >= prop.costFp && state.sanctuaryLevel >= prop.unlockLevel) {
+                                    triggerInkRibbonLedger()
+                                    updateState { s ->
+                                        val cap = s.maxAllowedProps
+                                        val nextSet = if (cap <= 1) {
+                                            setOf(prop.id)
+                                        } else {
+                                            (s.attachedPropIds + prop.id).toList().takeLast(cap).toSet()
+                                        }
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - prop.costFp).coerceAtLeast(0),
+                                            attachedPropIds = nextSet
+                                        )
+                                    }
+                                }
+                            },
+                            onBuySapling = { sp ->
+                                val emptyIdx = state.gardenPlots9.indexOfFirst { it.isEmpty }
+                                val targetIdx = if (emptyIdx >= 0) emptyIdx else state.selectedGardenIndex.coerceIn(0, 8)
+                                if (state.sanctuaryLevel >= sp.unlockLevel && state.focusPoints >= sp.plantCostFp) {
+                                    soundEffects.playTreeGrow()
+                                    updateState { s ->
+                                        val nextGrid = s.gardenPlots9.mapIndexed { i, p ->
+                                            if (i == targetIdx) ForestPlot("g-$i-${System.currentTimeMillis()}", sp, sessionsCompleted = 0) else p
+                                        }
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - sp.plantCostFp).coerceAtLeast(0),
+                                            selectedGardenIndex = targetIdx,
+                                            selectedForestSpecies = sp,
+                                            gardenPlots9 = nextGrid
+                                        )
+                                    }
+                                    scope.launch { snackbarHostState.showSnackbar("Planted ${sp.displayName} sapling in slot #${targetIdx + 1}") }
+                                }
+                            },
+                            onApplyFertilizer = {
+                                val selIdx = state.selectedGardenIndex.coerceIn(0, 8)
+                                val target = state.gardenPlots9.getOrNull(selIdx)
+                                if (target?.species != null && target.stage < 4 && state.focusPoints >= 45) {
+                                    soundEffects.playTreeGrow()
+                                    updateState { s ->
+                                        val nextGrid = s.gardenPlots9.mapIndexed { i, p ->
+                                            if (i == selIdx) p.copy(sessionsCompleted = p.sessionsCompleted + 3, stageOverride = null) else p
+                                        }
+                                        s.copy(focusPoints = (s.focusPoints - 45).coerceAtLeast(0), gardenPlots9 = nextGrid)
+                                    }
+                                }
+                            },
+                            onTradeHerb = {
+                                if (state.focusPoints >= 25) {
+                                    soundEffects.playHerbChime()
+                                    updateState { s ->
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - 25).coerceAtLeast(0),
+                                            greenHerbsCount = s.greenHerbsCount + 1
+                                        )
+                                    }
+                                }
+                            },
+                            onTradeSpray = {
+                                if (state.focusPoints >= 60) {
+                                    soundEffects.playHerbChime()
+                                    updateState { s ->
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - 60).coerceAtLeast(0),
+                                            firstAidSpraysCount = s.firstAidSpraysCount + 1
+                                        )
+                                    }
+                                }
+                            },
+                            onTradeRibbon = {
+                                if (state.focusPoints >= 30) {
+                                    triggerInkRibbonLedger()
+                                    updateState { s ->
+                                        s.copy(
+                                            focusPoints = (s.focusPoints - 30).coerceAtLeast(0),
+                                            inkRibbonsCount = s.inkRibbonsCount + 1
+                                        )
+                                    }
+                                }
+                            }
+                        )
+
+                        AppSection.RE_VAULT -> ReRewardsVaultScreen(
+                            state = state,
+                            onClaimVaultReward = { item ->
+                                val currentCycle = state.prestigeCycle
+                                val claimsMap = if (state.reVaultCycleIndex == currentCycle) state.reVaultClaimsInCycle else emptyMap()
+                                val used = claimsMap[item.id] ?: 0
+                                if (state.sanctuaryLevel >= item.requiredLevel && used < item.maxClaimsPerLoop) {
+                                    if (item.grantChocId == "choc_100") soundEffects.playRareChoc() else triggerInkRibbonLedger()
+                                    val ev = CompletedEventRecord(
+                                        id = "ev-${System.currentTimeMillis()}",
+                                        label = "RE Vault Claimed: ${item.title}",
+                                        fpEarned = item.grantFp,
+                                        timestampLabel = nowTimeLabel()
+                                    )
+                                    updateState { s ->
+                                        val nextClaims = claimsMap.toMutableMap().apply { put(item.id, used + 1) }
+                                        val nextChocs = s.darkChocInventory.toMutableMap().apply {
+                                            item.grantChocId?.let { cid -> put(cid, (get(cid) ?: 0) + 1) }
+                                        }
+                                        s.copy(
+                                            reVaultCycleIndex = currentCycle,
+                                            reVaultClaimsInCycle = nextClaims,
+                                            focusPoints = s.focusPoints + item.grantFp,
+                                            greenHerbsCount = s.greenHerbsCount + item.grantHerbs,
+                                            firstAidSpraysCount = s.firstAidSpraysCount + item.grantSprays,
+                                            inkRibbonsCount = s.inkRibbonsCount + item.grantRibbons,
+                                            darkChocInventory = nextChocs,
+                                            history = listOf(ev) + s.history
+                                        )
+                                    }
+                                    scope.launch { snackbarHostState.showSnackbar("Claimed ${item.title} (${used + 1}/${item.maxClaimsPerLoop} in Cycle ${currentCycle + 1})") }
+                                }
+                            },
+                            onConsumeDarkChoc = { tier -> consumeDarkChoc(tier) }
+                        )
+
+                        AppSection.MOTIVATION -> MotivationCornerScreen(
+                            state = state,
+                            onCheerSqueeze = {
+                                squeezeScale = 0.84f
+                                soundEffects.playCheerChime()
+                                updateState { s ->
+                                    s.copy(
+                                        squeezeCount = s.squeezeCount + 1,
+                                        axolotlAffection = (s.axolotlAffection + 5).coerceIn(0, 100)
+                                    )
+                                }
+                            },
+                            onStartQuickFocus = {
+                                remainingSeconds = 15 * 60
+                                timerRunning = true
+                                syncContainmentLock(true)
+                                triggerInkRibbonLedger()
+                                section = AppSection.HOME
+                            }
+                        )
+
+                        AppSection.LEVELS -> LevelsLoopScreen(
+                            state = state,
+                            onToggleOutdoorTask = {
+                                soundEffects.playCalendarStamp()
+                                updateState {
+                                    it.copy(
+                                        levelOutdoorDone = !it.levelOutdoorDone,
+                                        activeCalendarDays = it.activeCalendarDays + todayDayOfMonth()
+                                    )
+                                }
+                            },
+                            onPickStravaProof = {
+                                stravaPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
+                            },
+                            onCompleteLevel = {
+                                val tpl = ProgressionCatalog.templateForLevel(state.sanctuaryLevel)
+                                val ribbonBonus = if ("ribbon" in state.attachedPropIds || state.inkRibbonsCount > 0) 15 else 0
+                                val reward = tpl.baseFpReward + (state.prestigeCycle * 50) + ribbonBonus
+                                val completedLv = state.sanctuaryLevel
+                                val nextLv = completedLv + 1
+                                val enteredOverclock = ProgressionCatalog.isMultiPropOverclockWindow(nextLv) &&
+                                    !ProgressionCatalog.isMultiPropOverclockWindow(completedLv)
+                                val tipMsg = if (enteredOverclock) {
+                                    "30-Lv Loop Complete! Multi-Prop Overclock active for Levels $nextLv–${nextLv + 4} (equip up to 4 props!)."
+                                } else {
+                                    "Reached Lv.$nextLv (${ProgressionCatalog.templateForLevel(nextLv).title})! Check RE Vault & Garden."
+                                }
+                                val ev = CompletedEventRecord(
+                                    id = "ev-${System.currentTimeMillis()}",
+                                    label = "Completed Lv.$completedLv (${tpl.title})",
+                                    fpEarned = reward,
+                                    timestampLabel = nowTimeLabel()
+                                )
+                                updateState { s ->
+                                    val nextCycle = ProgressionCatalog.prestigeCycle(nextLv)
+                                    s.copy(
+                                        sanctuaryLevel = nextLv,
+                                        focusPoints = (s.focusPoints + reward).coerceAtLeast(0),
+                                        inkRibbonsCount = if (s.inkRibbonsCount > 0) s.inkRibbonsCount - 1 else 0,
+                                        reVaultCycleIndex = nextCycle,
+                                        reVaultClaimsInCycle = if (nextCycle != s.reVaultCycleIndex) emptyMap() else s.reVaultClaimsInCycle,
+                                        activeCalendarDays = s.activeCalendarDays + todayDayOfMonth(),
+                                        levelFocusDone = false,
+                                        levelOutdoorDone = false,
+                                        stravaProofUri = "",
+                                        latestUnlockTip = tipMsg,
+                                        history = listOf(ev) + s.history
+                                    )
+                                }
+                                triggerInkRibbonLedger()
+                                soundEffects.playLevelUp()
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Level $completedLv complete! +$reward FP -> ${ProgressionCatalog.prestigeBadge(nextLv)}")
+                                }
                             }
-                            soundEffects.playLevelUp()
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Level $completedLv complete! +$reward FP -> ${ProgressionCatalog.prestigeBadge(nextLv)}")
+                        )
+
+                        AppSection.REELS_FRIENDS -> ReelsAnalyticsScreen(
+                            state = state,
+                            onLogReel = { delta ->
+                                val nextCount = (state.dailyReelsWatched + delta).coerceAtLeast(0)
+                                val overCap = nextCount > state.dailyReelsCap
+                                if (overCap && delta > 0) {
+                                    soundEffects.playBreachAlarm()
+                                    TaskAlarmScheduler.showBreachNotification(context, "Reels/Shorts cap exceeded ($nextCount/${state.dailyReelsCap})")
+                                } else {
+                                    soundEffects.playUiTap()
+                                }
+                                updateState { s ->
+                                    val nextDay = s.reelsDaySeries.toMutableList().apply {
+                                        if (isNotEmpty()) this[lastIndex] = nextCount
+                                    }
+                                    s.copy(
+                                        dailyReelsWatched = nextCount,
+                                        reelsDaySeries = nextDay,
+                                        breachAlertActive = overCap,
+                                        breachActive = overCap
+                                    )
+                                }
+                            },
+                            onResetReels = {
+                                soundEffects.playHerbChime()
+                                TaskAlarmScheduler.cancelBreachNotification(context)
+                                updateState { s ->
+                                    val nextDay = s.reelsDaySeries.toMutableList().apply {
+                                        if (isNotEmpty()) this[lastIndex] = 0
+                                    }
+                                    s.copy(
+                                        dailyReelsWatched = 0,
+                                        estimatedSessionReels = 0,
+                                        reelsDaySeries = nextDay,
+                                        breachAlertActive = false,
+                                        breachActive = false
+                                    )
+                                }
+                            },
+                            onChangeCap = { delta ->
+                                updateState { it.copy(dailyReelsCap = (it.dailyReelsCap + delta).coerceIn(5, 80)) }
+                            },
+                            onChangeScrollRatio = { delta ->
+                                updateState { it.copy(scrollsPerReel = (it.scrollsPerReel + delta).coerceIn(1, 10)) }
+                            },
+                            onSaveInstaHandle = { handle ->
+                                triggerInkRibbonLedger()
+                                updateState { it.copy(linkedInstaHandle = handle.trim()) }
+                                scope.launch { snackbarHostState.showSnackbar("Instagram handle linked for scroll-session tracking") }
+                            },
+                            onLinkGmail = { email ->
+                                triggerInkRibbonLedger()
+                                updateState { it.copy(linkedGmail = email.trim(), lastBackupAtMs = System.currentTimeMillis()) }
+                                scope.launch { snackbarHostState.showSnackbar("Account snapshot saved for ${email.trim()}") }
                             }
-                        }
-                    )
+                        )
 
-                    AppSection.REELS_FRIENDS -> ReelsAndFriendsScreen(
-                        state = state,
-                        onLogReel = { delta ->
-                            val nextCount = (state.dailyReelsWatched + delta).coerceAtLeast(0)
-                            val overCap = nextCount > state.dailyReelsCap
-                            if (overCap && delta > 0) soundEffects.playShieldAlert() else soundEffects.playUiTap()
-                            updateState { it.copy(dailyReelsWatched = nextCount, breachAlertActive = overCap) }
-                        },
-                        onResetReels = {
-                            soundEffects.playHerbChime()
-                            updateState { it.copy(dailyReelsWatched = 0, breachAlertActive = false) }
-                        },
-                        onChangeCap = { delta ->
-                            updateState { it.copy(dailyReelsCap = (it.dailyReelsCap + delta).coerceIn(5, 80)) }
-                        }
-                    )
+                        AppSection.HISTORY -> HistoryScreen(
+                            history = state.history,
+                            onClearHistory = {
+                                soundEffects.playUiTap()
+                                updateState { it.copy(history = emptyList()) }
+                            }
+                        )
 
-                    AppSection.HISTORY -> HistoryScreen(
-                        history = state.history,
-                        onClearHistory = {
-                            soundEffects.playUiTap()
-                            updateState { it.copy(history = emptyList()) }
-                        }
-                    )
-
-                    AppSection.SETTINGS -> SettingsAndPermissionsScreen(
-                        state = state,
-                        overlayGranted = overlayGranted,
-                        usageGranted = usageGranted,
-                        onToggleOverlay = { setOverlayOptIn(it) },
-                        onToggleCrt = { updateState { s -> s.copy(crtScanlinesEnabled = !s.crtScanlinesEnabled) } },
-                        onToggleVoice = { updateState { s -> s.copy(voiceTtsEnabled = !s.voiceTtsEnabled) } },
-                        onTestSound = { soundEffects.playOpeningPunchline(state.voiceTtsEnabled) },
-                        onOpenAppSettings = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                                    .setData(Uri.parse("package:${context.packageName}"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        },
-                        onOpenOverlaySettings = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
-                                    .setData(Uri.parse("package:${context.packageName}"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        },
-                        onOpenUsageSettings = {
-                            context.startActivity(
-                                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        },
-                        onStartContainment = {
-                            if (hasUsageAccess(context)) {
-                                context.startService(Intent(context, ContainmentService::class.java))
-                                soundEffects.playTypewriterSave()
-                            } else {
+                        AppSection.SETTINGS -> SettingsAndPermissionsScreen(
+                            state = state,
+                            overlayGranted = overlayGranted,
+                            usageGranted = usageGranted,
+                            notifGranted = notifGranted,
+                            onToggleOverlay = { setOverlayOptIn(it) },
+                            onToggleCareAlerts = { enabled ->
+                                updateState { it.copy(careAlertsEnabled = enabled) }
+                                val svc = Intent(context, AxolotlCareService::class.java).apply {
+                                    action = if (enabled) AxolotlCareService.ACTION_START_CARE else AxolotlCareService.ACTION_STOP_CARE
+                                }
+                                context.startService(svc)
+                            },
+                            onToggleCrt = { updateState { s -> s.copy(crtScanlinesEnabled = !s.crtScanlinesEnabled) } },
+                            onToggleVoice = { updateState { s -> s.copy(voiceTtsEnabled = !s.voiceTtsEnabled) } },
+                            onReopenGuide = {
+                                updateState { it.copy(firstTimeGuideDismissed = false) }
+                                section = AppSection.HOME
+                            },
+                            onTestSound = { soundEffects.playOpeningPunchline(state.voiceTtsEnabled) },
+                            onRequestNotifPerm = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
+                            onOpenAppSettings = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                                        .setData(Uri.parse("package:${context.packageName}"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            },
+                            onOpenOverlaySettings = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)
+                                        .setData(Uri.parse("package:${context.packageName}"))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            },
+                            onOpenUsageSettings = {
                                 context.startActivity(
                                     Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
+                            },
+                            onStartContainment = {
+                                syncContainmentLock(true)
+                                triggerInkRibbonLedger()
+                            },
+                            onSaveBackup = { email ->
+                                val now = System.currentTimeMillis()
+                                updateState { it.copy(linkedGmail = email.trim(), lastBackupAtMs = now) }
+                                triggerInkRibbonLedger()
+                                scope.launch { snackbarHostState.showSnackbar("Snapshot saved for ${email.trim()}") }
                             }
-                        }
-                    )
-                }
+                        )
 
-                if (state.crtScanlinesEnabled) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        var y = 0f
-                        while (y < size.height) {
-                            drawLine(
-                                color = Color(0x12FFFFFF),
-                                start = Offset(0f, y),
-                                end = Offset(size.width, y),
-                                strokeWidth = 1.5f
+                        AppSection.LAB -> {
+                            // TEMP_TEST_FEATURE: Remove AppSection.LAB branch after QA testing
+                            QaTimeLabScreen(
+                                state = state,
+                                onFastForwardHours = { hrs ->
+                                    val shiftMs = hrs.toLong() * 3_600_000L
+                                    updateState { cur ->
+                                        cur.copy(
+                                            lastSessionTickMs = if (cur.lastSessionTickMs > 0L) cur.lastSessionTickMs - shiftMs else System.currentTimeMillis() - shiftMs,
+                                            focusPoints = (cur.focusPoints + (hrs * 5)).coerceAtLeast(0)
+                                        )
+                                    }
+                                    soundEffects.playTreeGrow()
+                                },
+                                onTriggerBreach = {
+                                    updateState { it.copy(breachAlertActive = true, breachActive = true, infectedUntilMs = System.currentTimeMillis() + 120_000L) }
+                                    TaskAlarmScheduler.showBreachNotification(context, "QA Simulated Biohazard Breach")
+                                    soundEffects.playBreachAlarm()
+                                },
+                                onCureBreach = {
+                                    TaskAlarmScheduler.cancelBreachNotification(context)
+                                    updateState { it.copy(breachAlertActive = false, breachActive = false, infectedUntilMs = 0L) }
+                                    soundEffects.playHerbChime()
+                                },
+                                onSqueezePet = {
+                                    squeezeScale = 0.84f
+                                    updateState { it.copy(squeezeCount = it.squeezeCount + 1, focusPoints = it.focusPoints + 5) }
+                                    soundEffects.playPetSqueeze()
+                                },
+                                onPlayBreachSound = {
+                                    soundEffects.playBreachAlarm()
+                                },
+                                onStepLevel = { delta ->
+                                    soundEffects.playLevelUp()
+                                    updateState { cur ->
+                                        val nextLv = (cur.sanctuaryLevel + delta).coerceAtLeast(1)
+                                        val nextCycle = ProgressionCatalog.prestigeCycle(nextLv)
+                                        cur.copy(
+                                            sanctuaryLevel = nextLv,
+                                            reVaultCycleIndex = nextCycle,
+                                            reVaultClaimsInCycle = if (nextCycle != cur.reVaultCycleIndex) emptyMap() else cur.reVaultClaimsInCycle,
+                                            focusPoints = (cur.focusPoints + (delta * 80)).coerceAtLeast(0)
+                                        )
+                                    }
+                                },
+                                onStepMission = {
+                                    triggerInkRibbonLedger()
+                                    updateState { cur ->
+                                        when {
+                                            !cur.levelFocusDone -> cur.copy(levelFocusDone = true)
+                                            !cur.levelOutdoorDone -> cur.copy(levelOutdoorDone = true)
+                                            else -> cur.copy(
+                                                sanctuaryLevel = cur.sanctuaryLevel + 1,
+                                                focusPoints = cur.focusPoints + 100,
+                                                levelFocusDone = false,
+                                                levelOutdoorDone = false
+                                            )
+                                        }
+                                    }
+                                },
+                                onAdvancePetStage = {
+                                    soundEffects.playHerbChime()
+                                    updateState { cur ->
+                                        val pet = ProgressionCatalog.allPets.firstOrNull { it.id == cur.activePetId } ?: ProgressionCatalog.allPets.first()
+                                        val nextStage = (cur.petGrowthStage(pet) % 3) + 1
+                                        cur.copy(petStageOverride = cur.petStageOverride + (pet.id to nextStage))
+                                    }
+                                },
+                                onAdvanceTreeStage = {
+                                    soundEffects.playTreeGrow()
+                                    val idx = state.selectedGardenIndex.coerceIn(0, 8)
+                                    updateState { cur ->
+                                        val nextGrid = cur.gardenPlots9.mapIndexed { i, p ->
+                                            if (i == idx) {
+                                                val sp = p.species ?: cur.selectedForestSpecies
+                                                val nextSt = if (p.species == null) 1 else ((p.stage % 4) + 1)
+                                                p.copy(species = sp, sessionsCompleted = (nextSt - 1) * 2, stageOverride = nextSt)
+                                            } else p
+                                        }
+                                        cur.copy(gardenPlots9 = nextGrid)
+                                    }
+                                },
+                                onFillGarden = {
+                                    soundEffects.playTreeGrow()
+                                    updateState { cur ->
+                                        val filled = (0 until 9).map { idx ->
+                                            val sp = TreeSpecies.entries[idx % TreeSpecies.entries.size]
+                                            ForestPlot("qa-g-$idx", sp, sessionsCompleted = 6, stageOverride = 4)
+                                        }
+                                        cur.copy(gardenPlots9 = filled)
+                                    }
+                                },
+                                onPreviewAdminBanner = {
+                                    soundEffects.playTypewriterSave()
+                                    activePoster = SaveRoomPoster(
+                                        posterId = "qa-preview-${System.currentTimeMillis()}",
+                                        title = "SAVE ROOM DISPATCH • TEST BANNER",
+                                        message = "Verified admin dispatch preview active on Save Room Home.",
+                                        badgeTag = "ADMIN PREVIEW"
+                                    )
+                                    section = AppSection.HOME
+                                },
+                                onTestReelsPill = {
+                                    if (Settings.canDrawOverlays(context)) {
+                                        context.startService(
+                                            Intent(context, ContainmentService::class.java).apply {
+                                                action = ContainmentService.ACTION_SHOW_REELS_PILL
+                                            }
+                                        )
+                                    } else {
+                                        scope.launch { snackbarHostState.showSnackbar("Grant Display Over Other Apps first") }
+                                    }
+                                },
+                                onResetFreshState = {
+                                    soundEffects.playUiTap()
+                                    TaskAlarmScheduler.cancelBreachNotification(context)
+                                    val fresh = PlushieState(doorUnlocked = true, lastSessionTickMs = System.currentTimeMillis())
+                                    state = fresh
+                                    PlushieStorage.save(context, fresh)
+                                    scope.launch { snackbarHostState.showSnackbar("Reset to fresh Lv.1 Save Room") }
+                                }
                             )
-                            y += 8f
+                        }
+                    }
+
+                    if (inkStampVisible) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .background(Color(0xE614231C), RoundedCornerShape(8.dp))
+                                .border(1.dp, Color(0xFF39D98A), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "INK RIBBON SAVED",
+                                color = Color(0xFF39D98A),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    if (state.crtScanlinesEnabled) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            var y = 0f
+                            val step = if (lowLightNightOps) 6f else 8f
+                            val lineAlpha = if (lowLightNightOps) 0x1EFFFFFF else 0x10FFFFFF
+                            while (y < size.height) {
+                                drawLine(
+                                    color = Color(lineAlpha),
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = 1.5f
+                                )
+                                y += step
+                            }
                         }
                     }
                 }
@@ -783,7 +1778,9 @@ fun SaveRoomApp() {
 @Composable
 private fun EntryGateScreen(
     operatorName: String,
+    passcode: String,
     onNameChange: (String) -> Unit,
+    onPasscodeChange: (String) -> Unit,
     onEnter: () -> Unit
 ) {
     Column(
@@ -793,27 +1790,75 @@ private fun EntryGateScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text("SAVE ROOM PLUSHIE", color = Color(0xFF39D98A), fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
+        Text("SAVE ROOM GATEKEEPER", color = Color(0xFF39D98A), fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+        Spacer(Modifier.height(6.dp))
         Text(
-            "Minimalist focus sanctuary. Zero overlays on start.",
+            "Enter operator ID & any dummy keycode to unseal Save Room.",
             color = Color(0xFFB5C7BE),
             fontSize = 14.sp
         )
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
         OutlinedTextField(
             value = operatorName,
             onValueChange = onNameChange,
-            label = { Text("Your Name") },
+            label = { Text("Operator Name", maxLines = 1, softWrap = false) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = passcode,
+            onValueChange = onPasscodeChange,
+            label = { Text("Dummy Passcode (any entry)", maxLines = 1, softWrap = false) },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(18.dp))
         Button(
             onClick = onEnter,
             modifier = Modifier.fillMaxWidth().height(48.dp)
         ) {
-            Text("Enter Save Room")
+            Text("Unlock Save Room", maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+@Composable
+private fun StreakCalendarCard(state: PlushieState) {
+    val today = todayDayOfMonth()
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Streak Calendar • ${state.focusStreakDays}d Active", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Text("Day $today", color = Color(0xFF39D98A), fontSize = 12.sp, maxLines = 1, softWrap = false)
+            }
+            for (week in 0 until 4) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                    for (d in 1..7) {
+                        val dayNum = week * 7 + d
+                        val checked = dayNum in state.activeCalendarDays
+                        val isToday = dayNum == today
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(26.dp)
+                                .background(if (checked) Color(0xFF1F4030) else Color(0xFF0E1613), RoundedCornerShape(6.dp))
+                                .border(1.dp, if (isToday) Color(0xFFE5B54B) else Color(0xFF22332B), RoundedCornerShape(6.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "$dayNum",
+                                color = if (checked) Color(0xFF39D98A) else Color(0xFF7D9389),
+                                fontSize = 10.sp,
+                                fontWeight = if (checked || isToday) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -821,51 +1866,194 @@ private fun EntryGateScreen(
 @Composable
 private fun MinimalHomeScreen(
     state: PlushieState,
+    activePoster: SaveRoomPoster?,
+    sensorStatus: String,
+    lowLightNightOps: Boolean,
     remainingSeconds: Int,
     timerRunning: Boolean,
     animTick: Int,
     newTaskTitle: String,
     onNewTaskChange: (String) -> Unit,
+    onDismissGuide: () -> Unit,
+    onClearUnlockTip: () -> Unit,
+    onOpenMysteryBox: () -> Unit,
     onToggleTimer: () -> Unit,
     onCompleteNow: () -> Unit,
+    onCureBreach: (Boolean) -> Unit,
     onOpenSanctuary: () -> Unit,
     onAddTask: () -> Unit,
     onToggleTask: (TodoItem) -> Unit,
-    onRemoveTask: (TodoItem) -> Unit
+    onRemoveTask: (TodoItem) -> Unit,
+    onScheduleAlarm: (TodoItem) -> Unit,
+    onScheduleCalendar: (TodoItem) -> Unit
 ) {
     val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
         ?: ProgressionCatalog.allPets.first()
     val mins = remainingSeconds / 60
     val secs = remainingSeconds % 60
+    val isBreach = state.breachAlertActive || state.breachActive
+    val boxReady = state.lastMysteryBoxDayKey != todayKey()
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        if (!state.firstTimeGuideDismissed) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF16241E))) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("FIRST-TIME OPERATOR BRIEFING", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        Text(
+                            "1. Hold phone face-down 1.5s or tap Start Focus to lock distractions & earn FP.\n2. Grow 9 saplings in the 3x3 Garden, sell full harvests, and claim capped RE Vault relics.\n3. Open your Daily Mystery Box for Dark Chocolates (up to rare 100% Cacao!).",
+                            color = Color(0xFFEAF3EE),
+                            fontSize = 12.sp
+                        )
+                        OutlinedButton(onClick = onDismissGuide, modifier = Modifier.fillMaxWidth()) {
+                            Text("Got It — Hide Guide", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (state.latestUnlockTip.isNotBlank()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2A1A))) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(state.latestUnlockTip, color = Color(0xFFE5B54B), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        OutlinedButton(onClick = onClearUnlockTip) { Text("OK", maxLines = 1, softWrap = false) }
+                    }
+                }
+            }
+        }
+
+        if (activePoster != null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18221D))) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(activePoster.badgeTag, color = Color(0xFFE5B54B), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text(activePoster.title, color = Color(0xFFEAF3EE), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Text(activePoster.message, color = Color(0xFFB5C7BE), fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        if (isBreach) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1216))) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("QUARANTINE BREACH — CARE & GROWTH LOCKED", color = Color(0xFFFF5C6C), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        Text("Herbs: ${state.greenHerbsCount} • Sprays: ${state.firstAidSpraysCount}", color = Color(0xFFEAF3EE), fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onCureBreach(false) },
+                                enabled = state.greenHerbsCount > 0,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Use Green Herb", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = { onCureBreach(true) },
+                                enabled = state.firstAidSpraysCount > 0,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Use First Aid Spray", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+            Card(colors = CardDefaults.cardColors(containerColor = if (isBreach) Color(0xFF281216) else if (lowLightNightOps) Color(0xFF101814) else Color(0xFF131C18))) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
+                        text = if (isBreach) "CONTAINMENT BREACH ACTIVE" else if (lowLightNightOps) "SAVE ROOM • NIGHT-OPS" else "SAVE ROOM TIMER",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isBreach) Color(0xFFFF5C6C) else Color(0xFFB5C7BE),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
                         text = "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}",
                         fontSize = 44.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (state.breachAlertActive) Color(0xFFFF5C6C) else Color(0xFF39D98A)
+                        color = if (isBreach) Color(0xFFFF5C6C) else Color(0xFF39D98A),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = sensorStatus,
+                        fontSize = 11.sp,
+                        color = Color(0xFF9BB5A8),
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onToggleTimer) {
-                            Text(if (timerRunning) "Pause" else "Start Focus")
+                            Text(if (timerRunning) "Pause" else "Start Focus", maxLines = 1, softWrap = false)
                         }
                         OutlinedButton(onClick = onCompleteNow) {
-                            Text("Finish Block")
+                            Text("Finish Block", maxLines = 1, softWrap = false)
                         }
                     }
                 }
             }
+        }
+
+        item {
+            val boxRes = drawableIdOrZero(LocalContext.current, "prop_mystery_box")
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (boxRes != 0) {
+                        Image(painter = painterResource(boxRes), contentDescription = "Mystery Box", contentScale = ContentScale.Fit, modifier = Modifier.size(44.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Daily Save Room Mystery Box", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        Text(
+                            text = if (boxReady) "Ready to unseal today's reward!" else state.lastMysteryBoxRewardText.ifBlank { "Claimed today" },
+                            color = Color(0xFFB5C7BE),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Button(onClick = onOpenMysteryBox, enabled = boxReady) {
+                        Text(if (boxReady) "Open" else "Opened", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Latest Updates & Daily Challenges", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text("• Focus Challenge: ${if (state.levelFocusDone) "Done" else "Complete 1 focus block"}", color = Color(0xFFEAF3EE), fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text("• Reels Discipline: ${state.dailyReelsWatched}/${state.dailyReelsCap} watched today", color = Color(0xFFEAF3EE), fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text("• Update: 30-Lv Overclock, 100% Dark Cacao & Scroll Counter active", color = Color(0xFFB5C7BE), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                }
+            }
+        }
+
+        item {
+            StreakCalendarCard(state = state)
         }
 
         item {
@@ -880,25 +2068,29 @@ private fun MinimalHomeScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (state.sanctuaryMode == SanctuaryMode.FOREST) "Forest Grove" else state.petDisplayName(activePet),
+                            text = if (state.sanctuaryMode == SanctuaryMode.FOREST) state.selectedPlot.species?.displayName ?: state.selectedForestSpecies.displayName else state.petDisplayName(activePet),
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp,
-                            color = Color(0xFFEAF3EE)
+                            color = Color(0xFFEAF3EE),
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = if (state.sanctuaryMode == SanctuaryMode.FOREST)
-                                "${state.forestPlots.size} plot(s) • Tap to open"
+                                "3x3 Garden ${state.maturePlotCount}/9 mature • Tap"
                             else
-                                "${activePet.biome.label} • Stage ${state.petGrowthStage(activePet)} • Tap to open",
+                                "${activePet.biome.label} • Stage ${state.petGrowthStage(activePet)} • Tap to interact",
                             color = Color(0xFFB5C7BE),
-                            fontSize = 13.sp
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Box(modifier = Modifier.size(76.dp), contentAlignment = Alignment.Center) {
-                        if (state.sanctuaryMode == SanctuaryMode.FOREST && state.forestPlots.isNotEmpty()) {
+                        if (state.sanctuaryMode == SanctuaryMode.FOREST) {
                             TreeSpriteFrame(
-                                plot = state.forestPlots.first(),
-                                breach = state.breachAlertActive,
+                                plot = state.selectedPlot,
+                                breach = isBreach,
                                 animTick = animTick,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -906,13 +2098,30 @@ private fun MinimalHomeScreen(
                             PetSpriteFrame(
                                 petPrefix = activePet.prefix,
                                 stage = state.petGrowthStage(activePet),
-                                moodHappy = !state.breachAlertActive && state.levelFocusDone,
-                                breach = state.breachAlertActive,
+                                moodHappy = !isBreach && state.levelFocusDone,
+                                breach = isBreach,
+                                roaming = state.petRoamingEnabled,
                                 animTick = animTick,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Reels Trend: ${state.dailyReelsWatched} / ${state.dailyReelsCap} today",
+                        color = if (state.dailyReelsWatched > state.dailyReelsCap) Color(0xFFFF5C6C) else Color(0xFF39D98A),
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    ReelsLineChart(values = state.reelsDaySeries, modifier = Modifier.height(84.dp))
                 }
             }
         }
@@ -926,41 +2135,49 @@ private fun MinimalHomeScreen(
                 OutlinedTextField(
                     value = newTaskTitle,
                     onValueChange = onNewTaskChange,
-                    placeholder = { Text("Add a task...") },
+                    placeholder = { Text("Add a task...", maxLines = 1, softWrap = false) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
                 )
-                Button(onClick = onAddTask) { Text("Add") }
+                Button(onClick = onAddTask) { Text("Add", maxLines = 1, softWrap = false) }
             }
         }
 
         items(state.tasks, key = { it.id }) { item ->
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF131C18), RoundedCornerShape(10.dp))
                     .border(1.dp, Color(0xFF22332B), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = if (item.done) "[x]" else "[ ]",
-                    color = if (item.done) Color(0xFF39D98A) else Color(0xFFB5C7BE),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { onToggleTask(item) }.padding(end = 10.dp)
-                )
-                Text(
-                    text = item.title,
-                    color = if (item.done) Color(0xFF7D9389) else Color(0xFFEAF3EE),
-                    textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
-                    modifier = Modifier.weight(1f).clickable { onToggleTask(item) }
-                )
-                IconButton(onClick = { onRemoveTask(item) }) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Remove task",
-                        tint = Color(0xFF9FB4AA)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (item.done) "[x]" else "[ ]",
+                        color = if (item.done) Color(0xFF39D98A) else Color(0xFFB5C7BE),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onToggleTask(item) }.padding(end = 10.dp),
+                        maxLines = 1,
+                        softWrap = false
                     )
+                    Text(
+                        text = item.title,
+                        color = if (item.done) Color(0xFF7D9389) else Color(0xFFEAF3EE),
+                        textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
+                        modifier = Modifier.weight(1f).clickable { onToggleTask(item) }
+                    )
+                    IconButton(onClick = { onRemoveTask(item) }) {
+                        Icon(imageVector = Icons.Default.Delete, contentDescription = "Remove task", tint = Color(0xFF9FB4AA))
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onScheduleAlarm(item) }) {
+                        Text("Alarm +1h", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(onClick = { onScheduleCalendar(item) }) {
+                        Text("Calendar", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -970,18 +2187,75 @@ private fun MinimalHomeScreen(
 @Composable
 private fun SanctuaryScreen(
     state: PlushieState,
+    soundEffects: SaveRoomSoundEffects,
+    updateState: ((PlushieState) -> PlushieState) -> Unit,
+    lowLightNightOps: Boolean,
     animTick: Int,
+    squeezeScale: Float,
+    tiltRoll: Float,
+    tiltPitch: Float,
     petNameDraft: String,
     onPetNameDraftChange: (String) -> Unit,
+    onCureBreach: (Boolean) -> Unit,
     onSwitchMode: (SanctuaryMode) -> Unit,
+    onToggleBackdrop: () -> Unit,
+    onToggleRoaming: () -> Unit,
+    onPetAndSqueeze: () -> Unit,
+    onFeedPet: () -> Unit,
     onSelectBiome: (Biome) -> Unit,
-    onSelectOrUnlockPet: (com.raccoon.plushie.data.PetSpec) -> Unit,
+    onSelectOrUnlockHabitat: (HabitatSpec) -> Unit,
+    onSelectOrUnlockPet: (PetSpec) -> Unit,
     onSavePetName: (String) -> Unit,
-    onPlantTree: (TreeSpecies) -> Unit,
-    onNurturePlot: (String) -> Unit
+    onSelectPlotIndex: (Int) -> Unit,
+    onPlantSaplingInSlot: (Int, TreeSpecies) -> Unit,
+    onNurtureSlot: (Int) -> Unit,
+    onHarvestAndSellGarden: () -> Unit
 ) {
     val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
         ?: ProgressionCatalog.allPets.first()
+    val activeHabitat = state.activeHabitatFor(state.activeBiome)
+    val isBreach = state.breachAlertActive || state.breachActive
+    val equippedProps = LevelPropCatalog.props.filter { it.id in state.attachedPropIds }
+
+    val motionTransition = rememberInfiniteTransition(label = "pet_life")
+    val phase by motionTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2831853f,
+        animationSpec = infiniteRepeatable(animation = tween(2800), repeatMode = RepeatMode.Restart),
+        label = "life_phase"
+    )
+
+    val roamX = if (state.petRoamingEnabled) {
+        when (activePet.biome) {
+            Biome.WATER -> kotlin.math.cos(phase) * 26f
+            Biome.AIR -> kotlin.math.sin(phase * 0.8f) * 22f
+            Biome.LAND -> kotlin.math.sin(phase) * 14f
+        } + (tiltRoll * 12f)
+    } else {
+        when (activePet.biome) {
+            Biome.WATER -> kotlin.math.sin(phase * 0.7f) * 4f
+            Biome.AIR -> kotlin.math.cos(phase * 0.9f) * 5f
+            Biome.LAND -> 0f
+        } + (tiltRoll * 4f)
+    }
+
+    val roamY = if (state.petRoamingEnabled) {
+        when (activePet.biome) {
+            Biome.WATER -> kotlin.math.sin(phase * 1.5f) * 10f
+            Biome.AIR -> kotlin.math.cos(phase * 1.3f) * 12f
+            Biome.LAND -> kotlin.math.abs(kotlin.math.sin(phase * 2f)) * -5f
+        } + (tiltPitch * 10f)
+    } else {
+        when (activePet.biome) {
+            Biome.WATER -> kotlin.math.sin(phase * 1.2f) * 4f
+            Biome.AIR -> kotlin.math.sin(phase * 1.6f) * 5f
+            Biome.LAND -> kotlin.math.abs(kotlin.math.sin(phase * 1.4f)) * -2.5f
+        } + (tiltPitch * 4f)
+    }
+
+    val idleBreathScale = if (!state.petRoamingEnabled && squeezeScale >= 1f) {
+        1f + (kotlin.math.sin(phase * 1.5f) * 0.035f)
+    } else 1f
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -989,30 +2263,58 @@ private fun SanctuaryScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 FilterChip(
                     selected = state.sanctuaryMode == SanctuaryMode.PET_ROOM,
                     onClick = { onSwitchMode(SanctuaryMode.PET_ROOM) },
-                    label = { Text("Pet Room") }
+                    label = { Text("Pet Room", maxLines = 1, softWrap = false) }
                 )
                 FilterChip(
                     selected = state.sanctuaryMode == SanctuaryMode.FOREST,
                     onClick = { onSwitchMode(SanctuaryMode.FOREST) },
-                    label = { Text("Forest Grove") }
+                    label = { Text("3x3 Garden", maxLines = 1, softWrap = false) }
                 )
+                FilterChip(
+                    selected = state.saveRoomBackdropMode,
+                    onClick = onToggleBackdrop,
+                    label = { Text("Save Room", maxLines = 1, softWrap = false) }
+                )
+            }
+        }
+
+        if (isBreach) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1216))) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("BREACH LOCKED — Cure before Pet/Feed/Grow", color = Color(0xFFFF5C6C), fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onCureBreach(false) }, enabled = state.greenHerbsCount > 0, modifier = Modifier.weight(1f)) {
+                                Text("Herb (${state.greenHerbsCount})", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(onClick = { onCureBreach(true) }, enabled = state.firstAidSpraysCount > 0, modifier = Modifier.weight(1f)) {
+                                Text("Spray (${state.firstAidSpraysCount})", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
             }
         }
 
         if (state.sanctuaryMode == SanctuaryMode.PET_ROOM) {
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Biome.entries.forEach { b ->
                         FilterChip(
                             selected = state.activeBiome == b,
                             onClick = { onSelectBiome(b) },
-                            label = { Text(b.label) }
+                            label = { Text(b.label, maxLines = 1, softWrap = false) }
                         )
                     }
+                    FilterChip(
+                        selected = state.petRoamingEnabled,
+                        onClick = onToggleRoaming,
+                        label = { Text(if (state.petRoamingEnabled) "Roam: ON" else "Roam: OFF", maxLines = 1, softWrap = false) }
+                    )
                 }
             }
 
@@ -1022,48 +2324,79 @@ private fun SanctuaryScreen(
                         HabitatBackdrop(
                             mode = SanctuaryMode.PET_ROOM,
                             biome = state.activeBiome,
+                            activeHabitat = activeHabitat,
+                            saveRoomBackdrop = state.saveRoomBackdropMode,
+                            breach = isBreach,
+                            nightOps = lowLightNightOps,
+                            attachedProps = equippedProps,
+                            activePetId = activePet.id,
+                            activeSpeciesId = null,
                             modifier = Modifier.fillMaxSize()
                         )
                         PetSpriteFrame(
                             petPrefix = activePet.prefix,
                             stage = state.petGrowthStage(activePet),
-                            moodHappy = !state.breachAlertActive,
-                            breach = state.breachAlertActive,
+                            moodHappy = !isBreach,
+                            breach = isBreach,
+                            roaming = state.petRoamingEnabled,
                             animTick = animTick,
-                            modifier = Modifier.size(136.dp).align(Alignment.Center)
+                            modifier = Modifier
+                                .size(134.dp)
+                                .align(Alignment.Center)
+                                .offset(x = roamX.dp, y = roamY.dp)
+                                .graphicsLayer {
+                                    scaleX = squeezeScale * idleBreathScale
+                                    scaleY = if (squeezeScale < 1f) 1.12f else idleBreathScale
+                                }
+                                .clickable { onPetAndSqueeze() }
                         )
                     }
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "${state.petDisplayName(activePet)} (${activePet.biome.label} • Stage ${state.petGrowthStage(activePet)})",
+                            text = "${state.petDisplayName(activePet)} • Stage ${state.petGrowthStage(activePet)} • ${activeHabitat.name}",
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFEAF3EE)
+                            color = Color(0xFFEAF3EE),
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
-                            text = "Slots used: ${state.unlockedPetIds.size}/${state.maxPetSlots} • Naming: ${if (state.canNamePets) "Unlocked" else "Unlocks at Lv.2 or 150 FP"}",
+                            text = "Bond ${state.axolotlAffection}% • Fullness ${state.axolotlHunger}% • ${activeHabitat.affinityBuffText}",
                             color = Color(0xFFB5C7BE),
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onPetAndSqueeze, enabled = !isBreach, modifier = Modifier.weight(1f)) {
+                                Text("Pet & Squeeze", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(onClick = onFeedPet, enabled = !isBreach && state.focusPoints >= 10, modifier = Modifier.weight(1f)) {
+                                Text("Feed (10 FP)", maxLines = 1, softWrap = false)
+                            }
+                        }
                         if (state.canNamePets) {
-                            Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(
                                     value = petNameDraft,
                                     onValueChange = onPetNameDraftChange,
-                                    label = { Text("Custom Name") },
+                                    label = { Text("Custom Name", maxLines = 1, softWrap = false) },
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Button(onClick = { onSavePetName(activePet.id) }) { Text("Save") }
+                                Button(onClick = { onSavePetName(activePet.id) }) { Text("Save", maxLines = 1, softWrap = false) }
                             }
                         }
                     }
                 }
             }
 
-            items(ProgressionCatalog.allPets.filter { it.biome == state.activeBiome }, key = { it.id }) { pet ->
-                val owned = pet.id in state.unlockedPetIds
-                val canAfford = !owned && state.focusPoints >= pet.unlockCostFp && state.unlockedPetIds.size < state.maxPetSlots
+            item {
+                Text("${state.activeBiome.label} Habitats (Level Rewards)", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
+            }
+
+            items(HabitatCatalog.habitatsForBiome(state.activeBiome), key = { it.id }) { hab ->
+                val unlocked = state.sanctuaryLevel >= hab.unlockLevel
+                val isSelected = activeHabitat.id == hab.id
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1073,71 +2406,29 @@ private fun SanctuaryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(state.petDisplayName(pet), fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE))
+                        Text("${hab.name} (Lv.${hab.unlockLevel})", fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                         Text(
-                            text = if (owned) "Unlocked" else "${pet.unlockCostFp} FP to unlock",
-                            color = if (owned) Color(0xFF39D98A) else Color(0xFFE5B54B),
-                            fontSize = 12.sp
+                            text = "Reward: +${hab.rewardFp} FP, +${hab.rewardHerbs} Herb • ${hab.affinityBuffText}",
+                            color = if (unlocked) Color(0xFF39D98A) else Color(0xFFB5C7BE),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                    Button(
-                        onClick = { onSelectOrUnlockPet(pet) },
-                        enabled = owned || canAfford
-                    ) {
-                        Text(if (pet.id == state.activePetId) "Active" else if (owned) "Select" else "Unlock")
-                    }
-                }
-            }
-        } else {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-                    Box(modifier = Modifier.fillMaxWidth().height(180.dp)) {
-                        HabitatBackdrop(
-                            mode = SanctuaryMode.FOREST,
-                            biome = state.activeBiome,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Row(
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            state.forestPlots.take(4).forEach { plot ->
-                                TreeSpriteFrame(
-                                    plot = plot,
-                                    breach = state.breachAlertActive,
-                                    animTick = animTick,
-                                    modifier = Modifier.size(96.dp)
-                                )
-                            }
-                        }
+                    Button(onClick = { onSelectOrUnlockHabitat(hab) }, enabled = unlocked) {
+                        Text(if (isSelected) "Active" else if (unlocked) "Use" else "Lv.${hab.unlockLevel}", maxLines = 1, softWrap = false)
                     }
                 }
             }
 
             item {
-                Text("Plant New Tree (60 FP)", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE))
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TreeSpecies.entries.take(2).forEach { sp ->
-                        OutlinedButton(
-                            onClick = { onPlantTree(sp) },
-                            enabled = state.focusPoints >= 60,
-                            modifier = Modifier.weight(1f)
-                        ) { Text(sp.displayName.substringBefore(" "), maxLines = 1) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TreeSpecies.entries.drop(2).forEach { sp ->
-                        OutlinedButton(
-                            onClick = { onPlantTree(sp) },
-                            enabled = state.focusPoints >= 60,
-                            modifier = Modifier.weight(1f)
-                        ) { Text(sp.displayName.substringBefore(" "), maxLines = 1) }
-                    }
-                }
+                Text("${state.activeBiome.label} Pets", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
             }
 
-            items(state.forestPlots, key = { it.id }) { plot ->
+            items(ProgressionCatalog.allPets.filter { it.biome == state.activeBiome }, key = { it.id }) { pet ->
+                val owned = pet.id in state.unlockedPetIds
+                val levelOk = state.sanctuaryLevel >= pet.unlockLevel
+                val canAfford = !owned && levelOk && state.focusPoints >= pet.unlockCostFp
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1146,14 +2437,508 @@ private fun SanctuaryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
-                        Text("${plot.species.displayName} • Stage ${plot.stage}/4", fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE))
-                        Text("${plot.sessionsCompleted} focus session(s)", color = Color(0xFFB5C7BE), fontSize = 12.sp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(state.petDisplayName(pet), fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                        Text(
+                            text = if (owned) "Unlocked" else if (!levelOk) "Unlocks at Lv.${pet.unlockLevel}" else "${pet.unlockCostFp} FP to unlock",
+                            color = if (owned) Color(0xFF39D98A) else Color(0xFFE5B54B),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Button(onClick = { onSelectOrUnlockPet(pet) }, enabled = owned || canAfford) {
+                        Text(
+                            text = if (pet.id == state.activePetId) "Active" else if (owned) "Select" else "Unlock",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        } else {
+            val selIdx = state.selectedGardenIndex.coerceIn(0, 8)
+            val selPlot = state.selectedPlot
+
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                    Box(modifier = Modifier.fillMaxWidth().height(175.dp)) {
+                        HabitatBackdrop(
+                            mode = SanctuaryMode.FOREST,
+                            biome = state.activeBiome,
+                            activeHabitat = activeHabitat,
+                            saveRoomBackdrop = state.saveRoomBackdropMode,
+                            breach = isBreach,
+                            nightOps = lowLightNightOps,
+                            attachedProps = equippedProps,
+                            activePetId = activePet.id,
+                            activeSpeciesId = selPlot.species?.id,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        TreeSpriteFrame(
+                            plot = selPlot,
+                            breach = isBreach,
+                            animTick = animTick,
+                            modifier = Modifier.size(120.dp).align(Alignment.BottomCenter).padding(bottom = 8.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Slot #${selIdx + 1}: ${selPlot.species?.displayName ?: "Empty Soil"} • St.${selPlot.stage}/4 • Mature ${state.maturePlotCount}/9",
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFEAF3EE),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        for (row in 0 until 3) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                for (col in 0 until 3) {
+                                    val idx = row * 3 + col
+                                    val slot = state.gardenPlots9[idx]
+                                    val selectedSlot = idx == selIdx
+                                    val slotBorder = when {
+                                        selectedSlot -> Color(0xFFE5B54B)
+                                        slot.isMature -> Color(0xFF39D98A)
+                                        else -> Color(0xFF283B32)
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .background(Color(0xFF0E1613), RoundedCornerShape(8.dp))
+                                            .border(if (selectedSlot || slot.isMature) 2.dp else 1.dp, slotBorder, RoundedCornerShape(8.dp))
+                                            .clickable { onSelectPlotIndex(idx) }
+                                            .padding(8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "#${idx + 1} ${slot.species?.displayName?.take(5) ?: "Empty"}",
+                                            color = Color(0xFFEAF3EE),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        Text(
+                                            text = if (slot.species == null) "Seedling Slot" else if (slot.isMature) "Ready" else "St.${slot.stage}/4",
+                                            color = if (slot.isMature) Color(0xFF39D98A) else Color(0xFFB5C7BE),
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.allNineMature) {
+                            Button(onClick = onHarvestAndSellGarden, modifier = Modifier.fillMaxWidth()) {
+                                Text("Sell Full 3x3 Garden (+FP, Herbs & Spray)", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text("Plant Sapling in Slot #${selIdx + 1}", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                Spacer(Modifier.height(6.dp))
+                BotanicalCatalog.allSpecies.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        pair.forEach { sp ->
+                            val lvlOk = state.sanctuaryLevel >= sp.unlockLevel
+                            OutlinedButton(
+                                onClick = { onPlantSaplingInSlot(selIdx, sp) },
+                                enabled = !isBreach && lvlOk && state.focusPoints >= sp.plantCostFp,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = if (!lvlOk) "${sp.displayName.substringBefore(" ")} Lv.${sp.unlockLevel}" else "${sp.displayName.substringBefore(" ")} ${sp.plantCostFp}FP",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF131C18), RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Nurture Slot #${selIdx + 1}", fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                        Text(
+                            text = if (selPlot.species == null) "Plant a sapling first" else "${selPlot.species.displayName} • Stage ${selPlot.stage}/4 (30 FP)",
+                            color = Color(0xFFB5C7BE),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     Button(
-                        onClick = { onNurturePlot(plot.id) },
-                        enabled = state.focusPoints >= 35
-                    ) { Text("Grow (35 FP)") }
+                        onClick = { onNurtureSlot(selIdx) },
+                        enabled = !isBreach && selPlot.species != null && selPlot.stage < 4 && state.focusPoints >= 30
+                    ) {
+                        Text(if (selPlot.isMature) "Mature" else "Grow 30 FP", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketplaceScreen(
+    state: PlushieState,
+    onBuyProp: (RewardPropSpec) -> Unit,
+    onBuySapling: (TreeSpecies) -> Unit,
+    onApplyFertilizer: () -> Unit,
+    onTradeHerb: () -> Unit,
+    onTradeSpray: () -> Unit,
+    onTradeRibbon: () -> Unit
+) {
+    val ctx = LocalContext.current
+    var marketTab by remember { mutableStateOf("Relics") }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = marketTab == "Relics",
+                    onClick = { marketTab = "Relics" },
+                    label = { Text("Pets & Relics", maxLines = 1, softWrap = false) }
+                )
+                FilterChip(
+                    selected = marketTab == "Plants",
+                    onClick = { marketTab = "Plants" },
+                    label = { Text("Saplings & Botanicals", maxLines = 1, softWrap = false) }
+                )
+            }
+        }
+
+        if (marketTab == "Relics") {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (state.isMultiPropOverclock) "OVERCLOCK ACTIVE: Equip up to ${state.maxAllowedProps} props!" else "Prop Slots: ${state.attachedPropIds.size}/${state.maxAllowedProps} (Multi-Prop unlocks after Lv.30)",
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.isMultiPropOverclock) Color(0xFFE5B54B) else Color(0xFF39D98A),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = onTradeHerb, enabled = state.focusPoints >= 25, modifier = Modifier.weight(1f)) {
+                                Text("+Herb (25 FP)", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(onClick = onTradeRibbon, enabled = state.focusPoints >= 30, modifier = Modifier.weight(1f)) {
+                                Text("+Ribbon (30 FP)", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        Button(onClick = onTradeSpray, enabled = state.focusPoints >= 60, modifier = Modifier.fillMaxWidth()) {
+                            Text("Breach Antidote Spray (60 FP)", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+
+            items(LevelPropCatalog.props, key = { it.id }) { prop ->
+                val attached = prop.id in state.attachedPropIds
+                val levelMet = state.sanctuaryLevel >= prop.unlockLevel
+                val resId = drawableIdOrZero(ctx, prop.drawableName)
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF131C18), RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (resId != 0) {
+                        Image(
+                            painter = painterResource(resId),
+                            contentDescription = prop.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${prop.title} (Lv.${prop.unlockLevel})", fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                        Text(prop.buffSummary, color = Color(0xFFB5C7BE), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = { onBuyProp(prop) },
+                        enabled = attached || (levelMet && state.focusPoints >= prop.costFp)
+                    ) {
+                        Text(
+                            text = if (attached) "Equipped" else if (!levelMet) "Lv.${prop.unlockLevel}" else "${prop.costFp} FP",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        } else {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("3x3 Garden Fertilizer & Sapling Nursery", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), maxLines = 1, softWrap = false)
+                        Text("Slot #${state.selectedGardenIndex + 1} • Mature plots: ${state.maturePlotCount}/9", color = Color(0xFFB5C7BE), fontSize = 12.sp, maxLines = 1, softWrap = false)
+                        Button(
+                            onClick = onApplyFertilizer,
+                            enabled = state.selectedPlot.species != null && !state.selectedPlot.isMature && state.focusPoints >= 45,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Apply 3x3 Fertilizer (+3 Growth • 45 FP)", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+
+            items(BotanicalCatalog.allSpecies, key = { it.id }) { sp ->
+                val lvlOk = state.sanctuaryLevel >= sp.unlockLevel
+                val resId = drawableIdOrZero(ctx, "${sp.prefix}_growth_01")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF131C18), RoundedCornerShape(10.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (resId != 0) {
+                        Image(
+                            painter = painterResource(resId),
+                            contentDescription = sp.displayName,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("${sp.displayName} (Lv.${sp.unlockLevel})", fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                        Text(sp.growthRateNote, color = Color(0xFFB5C7BE), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = { onBuySapling(sp) },
+                        enabled = lvlOk && state.focusPoints >= sp.plantCostFp
+                    ) {
+                        Text(
+                            text = if (!lvlOk) "Lv.${sp.unlockLevel}" else "Plant ${sp.plantCostFp}FP",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReRewardsVaultScreen(
+    state: PlushieState,
+    onClaimVaultReward: (ReRewardItem) -> Unit,
+    onConsumeDarkChoc: (DarkChocTier) -> Unit
+) {
+    val ctx = LocalContext.current
+    val currentCycle = state.prestigeCycle
+    val claimsMap = if (state.reVaultCycleIndex == currentCycle) state.reVaultClaimsInCycle else emptyMap()
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("RESIDENT EVIL REWARDS VAULT • CYCLE ${currentCycle + 1}", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
+                    Text(
+                        "Each reward is capped per 30-level loop (resets on next 30-Lv cycle).",
+                        color = Color(0xFFB5C7BE),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        items(ReRewardCatalog.items, key = { it.id }) { item ->
+            val unlocked = state.sanctuaryLevel >= item.requiredLevel
+            val used = claimsMap[item.id] ?: 0
+            val canClaim = unlocked && used < item.maxClaimsPerLoop
+            val resId = drawableIdOrZero(ctx, item.drawableName)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF131C18), RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (resId != 0) {
+                    Image(painter = painterResource(resId), contentDescription = item.title, contentScale = ContentScale.Fit, modifier = Modifier.size(40.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("${item.title} ($used/${item.maxClaimsPerLoop})", fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Text(item.tacticalEffect, color = if (unlocked) Color(0xFF39D98A) else Color(0xFF7D9389), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                }
+                Button(onClick = { onClaimVaultReward(item) }, enabled = canClaim) {
+                    Text(
+                        text = if (!unlocked) "Lv.${item.requiredLevel}" else if (used >= item.maxClaimsPerLoop) "Maxed" else "Claim",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        item {
+            Text("Dark Chocolate Vault (55% to Rare 100% Cacao)", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
+        }
+
+        items(DarkChocTier.entries, key = { it.id }) { tier ->
+            val qty = state.darkChocInventory[tier.id] ?: 0
+            val resId = drawableIdOrZero(ctx, tier.drawableName)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (tier == DarkChocTier.CHOC_100) Color(0xFF1C2318) else Color(0xFF131C18), RoundedCornerShape(10.dp))
+                    .border(1.dp, if (tier == DarkChocTier.CHOC_100) Color(0xFFE5B54B) else Color(0xFF22332B), RoundedCornerShape(10.dp))
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (resId != 0) {
+                    Image(painter = painterResource(resId), contentDescription = tier.title, contentScale = ContentScale.Fit, modifier = Modifier.size(40.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("${tier.title} • x$qty (${tier.rarityTag})", fontWeight = FontWeight.SemiBold, color = if (tier == DarkChocTier.CHOC_100) Color(0xFFE5B54B) else Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Text(tier.buffText, color = Color(0xFFB5C7BE), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                }
+                Button(onClick = { onConsumeDarkChoc(tier) }, enabled = qty > 0) {
+                    Text(if (qty > 0) "Use" else "0", maxLines = 1, softWrap = false)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MotivationCornerScreen(
+    state: PlushieState,
+    onCheerSqueeze: () -> Unit,
+    onStartQuickFocus: () -> Unit
+) {
+    val squad = ProgressionCatalog.allPets.filter { it.id in state.unlockedPetIds }
+    var fastTick by remember { mutableIntStateOf(0) }
+    var cuteActionTag by remember { mutableStateOf("Happy Hop!") }
+
+    val cuteActions = listOf("Happy Hop!", "Heart Burst!", "Star Wiggle!", "Cozy Spin!", "Squad Salute!")
+    val quotes = listOf(
+        "Save Room secured — lock in for one clean block!",
+        "Your squad is cheering! Every minute builds your streak.",
+        "Nurture your 3x3 garden — rare 100% Cacao awaits!",
+        "Zero distractions in the perimeter. You've got this!",
+        "Small focus blocks stack into massive 30-level loops!"
+    )
+
+    // Faster 2.6s quote & cute reaction cadence
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2600L)
+            fastTick += 1
+            cuteActionTag = cuteActions[Random.nextInt(cuteActions.size)]
+        }
+    }
+
+    val line = quotes[fastTick % quotes.size]
+    val bgRes = drawableIdOrZero(LocalContext.current, "bg_motivation_sanctuary")
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Box(modifier = Modifier.fillMaxWidth().height(120.dp)) {
+                    if (bgRes != 0) {
+                        Image(painter = painterResource(bgRes), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    Box(modifier = Modifier.fillMaxSize().background(Color(0x880B100E)))
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("MOTIVATION CORNER • $cuteActionTag", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), maxLines = 1, softWrap = false)
+                        Text(line, color = Color(0xFFEAF3EE), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Row(modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            fastTick += 1
+                            cuteActionTag = cuteActions[Random.nextInt(cuteActions.size)]
+                            onCheerSqueeze()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Squad Cheer (+Bond)", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(onClick = onStartQuickFocus, modifier = Modifier.weight(1f)) {
+                        Text("Start 15m Focus", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Cheering Squad (${squad.size})", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
+                    squad.chunked(3).forEachIndexed { rowIdx, rowPets ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            rowPets.forEachIndexed { colIdx, pet ->
+                                val jumpOffset = if ((fastTick + rowIdx + colIdx) % 2 == 0) (-5).dp else 0.dp
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .offset(y = jumpOffset)
+                                        .background(Color(0xFF0E1613), RoundedCornerShape(10.dp))
+                                        .padding(8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    PetSpriteFrame(
+                                        petPrefix = pet.prefix,
+                                        stage = state.petGrowthStage(pet),
+                                        moodHappy = true,
+                                        breach = false,
+                                        roaming = false,
+                                        cheering = true,
+                                        animTick = fastTick + colIdx,
+                                        modifier = Modifier.size(68.dp)
+                                    )
+                                    Text(
+                                        text = state.petDisplayName(pet),
+                                        color = Color(0xFFEAF3EE),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1164,69 +2949,141 @@ private fun SanctuaryScreen(
 private fun LevelsLoopScreen(
     state: PlushieState,
     onToggleOutdoorTask: () -> Unit,
+    onPickStravaProof: () -> Unit,
     onCompleteLevel: () -> Unit
 ) {
     val tpl = ProgressionCatalog.templateForLevel(state.sanctuaryLevel)
     val reward = tpl.baseFpReward + (state.prestigeCycle * 50)
     val reelsOk = state.dailyReelsWatched <= state.dailyReelsCap
     val ready = state.levelFocusDone && state.levelOutdoorDone && reelsOk
+    val attachedProps = LevelPropCatalog.props.filter { it.id in state.attachedPropIds }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
     ) {
-        Text(
-            text = "${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} — ${tpl.title}",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF39D98A)
-        )
-        Text(
-            text = "20-Level Template #${tpl.templateLevel}/20 • Loop Cycle ${state.prestigeCycle} • Reward: +$reward FP",
-            color = Color(0xFFE5B54B),
-            fontSize = 13.sp
-        )
+        item {
+            Text(
+                text = "${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} — ${tpl.title}",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF39D98A),
+                maxLines = 1,
+                softWrap = false
+            )
+            Text(
+                text = "30-Lv Cycle ${state.prestigeCycle + 1} • Reward: +$reward FP • Props: ${attachedProps.size}/${state.maxAllowedProps}",
+                color = Color(0xFFE5B54B),
+                fontSize = 12.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
 
-        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("1. Focus: ${tpl.focusGoalText} (${if (state.levelFocusDone) "Done" else "Complete a focus block on Home"})", color = Color(0xFFEAF3EE))
-                Text("2. Reels Cap: ${state.dailyReelsWatched}/${state.dailyReelsCap} today (${if (reelsOk) "Within cap" else "Over cap"})", color = Color(0xFFEAF3EE))
-                Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onToggleOutdoorTask() },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "3. Outdoor: ${tpl.outdoorGoalText}",
-                        color = Color(0xFFEAF3EE),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = if (state.levelOutdoorDone) "DONE" else "CHECK",
-                        color = if (state.levelOutdoorDone) Color(0xFF39D98A) else Color(0xFFE5B54B),
-                        fontWeight = FontWeight.Bold
-                    )
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("1. Focus: ${tpl.focusGoalText} (${if (state.levelFocusDone) "Done" else "Pending"})", color = Color(0xFFEAF3EE))
+                    Text("2. Reels Cap: ${state.dailyReelsWatched}/${state.dailyReelsCap} (${if (reelsOk) "OK" else "Over"})", color = Color(0xFFEAF3EE))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clickable { onToggleOutdoorTask() },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("3. Outdoor: ${tpl.outdoorGoalText}", color = Color(0xFFEAF3EE), modifier = Modifier.weight(1f))
+                        Text(
+                            text = if (state.levelOutdoorDone) "DONE" else "CHECK",
+                            color = if (state.levelOutdoorDone) Color(0xFF39D98A) else Color(0xFFE5B54B),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    OutlinedButton(onClick = onPickStravaProof, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = if (state.stravaProofUri.isNotBlank()) "Strava Proof Verified" else "Attach Strava Workout Screenshot",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
 
-        Button(
-            onClick = onCompleteLevel,
-            enabled = ready,
-            modifier = Modifier.fillMaxWidth().height(48.dp)
-        ) {
-            Text(if (ready) "Advance to Level ${state.sanctuaryLevel + 1} (+$reward FP)" else "Complete Steps Above to Advance")
+        item {
+            Button(
+                onClick = onCompleteLevel,
+                enabled = ready,
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Text(
+                    text = if (ready) "Advance Lv.${state.sanctuaryLevel + 1} (+$reward FP)" else "Complete Objectives to Advance",
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Attached Relics & Active Buffs", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    val ctx = LocalContext.current
+                    attachedProps.forEach { prop ->
+                        val resId = drawableIdOrZero(ctx, prop.drawableName)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (resId != 0) {
+                                Image(painter = painterResource(resId), contentDescription = prop.title, contentScale = ContentScale.Fit, modifier = Modifier.size(34.dp))
+                            }
+                            Column {
+                                Text(prop.title, color = Color(0xFFEAF3EE), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                Text(prop.buffSummary, color = Color(0xFF39D98A), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun ReelsAndFriendsScreen(
+private fun ReelsLineChart(values: List<Int>, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.fillMaxWidth().height(120.dp).background(Color(0xFF0E1613), RoundedCornerShape(10.dp)).padding(10.dp)) {
+        if (values.size < 2) return@Canvas
+        val maxVal = (values.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
+        val stepX = size.width / (values.size - 1).toFloat()
+        val path = Path()
+        values.forEachIndexed { i, v ->
+            val x = i * stepX
+            val y = size.height - ((v.toFloat() / maxVal) * size.height)
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            drawCircle(color = Color(0xFFE5B54B), radius = 4f, center = Offset(x, y))
+        }
+        drawPath(path = path, color = Color(0xFF39D98A), style = Stroke(width = 3f, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+private fun ReelsAnalyticsScreen(
     state: PlushieState,
     onLogReel: (Int) -> Unit,
     onResetReels: () -> Unit,
-    onChangeCap: (Int) -> Unit
+    onChangeCap: (Int) -> Unit,
+    onChangeScrollRatio: (Int) -> Unit,
+    onSaveInstaHandle: (String) -> Unit,
+    onLinkGmail: (String) -> Unit
 ) {
+    var period by remember { mutableStateOf("Day") }
+    var emailInput by remember(state.linkedGmail) { mutableStateOf(state.linkedGmail) }
+    var instaInput by remember(state.linkedInstaHandle) { mutableStateOf(state.linkedInstaHandle) }
+    val chartValues = when (period) {
+        "Month" -> state.reelsMonthSeries
+        "Year" -> state.reelsYearSeries
+        else -> state.reelsDaySeries
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1236,42 +3093,90 @@ private fun ReelsAndFriendsScreen(
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Today's Reels Counter: ${state.dailyReelsWatched} / ${state.dailyReelsCap}",
+                        text = "Reels / Shorts Counter: ${state.dailyReelsWatched} / ${state.dailyReelsCap}",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (state.dailyReelsWatched > state.dailyReelsCap) Color(0xFFFF5C6C) else Color(0xFF39D98A)
+                        color = if (state.dailyReelsWatched > state.dailyReelsCap) Color(0xFFFF5C6C) else Color(0xFF39D98A),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "Scroll-estimated Reels/Shorts: ${state.estimatedSessionReels} (${state.scrollsPerReel} scrolls ≈ 1 Reel)",
+                        color = Color(0xFFB5C7BE),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onLogReel(1) }) { Text("+1 Reel") }
-                        OutlinedButton(onClick = { onLogReel(5) }) { Text("+5 Reels") }
-                        OutlinedButton(onClick = onResetReels) { Text("Reset") }
+                        Button(onClick = { onLogReel(1) }) { Text("+1 Reel", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { onLogReel(5) }) { Text("+5 Reels", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = onResetReels) { Text("Reset", maxLines = 1, softWrap = false) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Daily Cap:", color = Color(0xFFB5C7BE))
-                        OutlinedButton(onClick = { onChangeCap(-5) }) { Text("-5") }
-                        OutlinedButton(onClick = { onChangeCap(5) }) { Text("+5") }
+                        Text("Daily Cap:", color = Color(0xFFB5C7BE), maxLines = 1, softWrap = false)
+                        OutlinedButton(onClick = { onChangeCap(-5) }) { Text("-5", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { onChangeCap(5) }) { Text("+5", maxLines = 1, softWrap = false) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Scrolls/Reel:", color = Color(0xFFB5C7BE), maxLines = 1, softWrap = false)
+                        OutlinedButton(onClick = { onChangeScrollRatio(-1) }) { Text("-1", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { onChangeScrollRatio(1) }) { Text("+1", maxLines = 1, softWrap = false) }
                     }
                 }
             }
         }
 
         item {
-            Text("Friends Low-Reel & Focus Pace", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE))
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Personal Reels Trend ($period)", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Day", "Month", "Year").forEach { p ->
+                            FilterChip(
+                                selected = period == p,
+                                onClick = { period = p },
+                                label = { Text(p, maxLines = 1, softWrap = false) }
+                            )
+                        }
+                    }
+                    ReelsLineChart(values = chartValues)
+                }
+            }
         }
 
-        items(state.friends) { peer ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF131C18), RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text("${peer.name} (Lv.${peer.level})", fontWeight = FontWeight.SemiBold, color = Color(0xFFEAF3EE))
-                    Text("${peer.focusMinutesToday}m focus today", color = Color(0xFFB5C7BE), fontSize = 12.sp)
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Instagram Handle & Snapshot Sync", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    OutlinedTextField(
+                        value = instaInput,
+                        onValueChange = { instaInput = it },
+                        label = { Text("Instagram Handle (@username)", maxLines = 1, softWrap = false) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onSaveInstaHandle(instaInput) },
+                        enabled = instaInput.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Link Handle for Scroll Tracking", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedTextField(
+                        value = emailInput,
+                        onValueChange = { emailInput = it },
+                        label = { Text("Gmail Address", maxLines = 1, softWrap = false) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onLinkGmail(emailInput) },
+                        enabled = emailInput.contains("@"),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save Snapshot", maxLines = 1, softWrap = false)
+                    }
                 }
-                Text("${peer.dailyReels} Reels", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1284,9 +3189,9 @@ private fun HistoryScreen(
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Completed Events (${history.size})", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE))
+            Text("Completed Events (${history.size})", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
             if (history.isNotEmpty()) {
-                OutlinedButton(onClick = onClearHistory) { Text("Clear") }
+                OutlinedButton(onClick = onClearHistory) { Text("Clear", maxLines = 1, softWrap = false) }
             }
         }
         if (history.isEmpty()) {
@@ -1303,10 +3208,10 @@ private fun HistoryScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(ev.label, color = Color(0xFFEAF3EE), fontWeight = FontWeight.Medium)
-                            Text(ev.timestampLabel, color = Color(0xFFB5C7BE), fontSize = 12.sp)
+                            Text(ev.timestampLabel, color = Color(0xFFB5C7BE), fontSize = 12.sp, maxLines = 1, softWrap = false)
                         }
                         if (ev.fpEarned > 0) {
-                            Text("+${ev.fpEarned} FP", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold)
+                            Text("+${ev.fpEarned} FP", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -1315,43 +3220,113 @@ private fun HistoryScreen(
     }
 }
 
+// TEMP_TEST_FEATURE: Remove QaTimeLabScreen & AppSection.LAB after testing completes
 @Composable
-private fun AdminPosterFeedCard(
-    onRefreshPoster: (String, String, String) -> Unit
+private fun QaTimeLabScreen(
+    state: PlushieState,
+    onFastForwardHours: (Int) -> Unit,
+    onTriggerBreach: () -> Unit,
+    onCureBreach: () -> Unit,
+    onSqueezePet: () -> Unit,
+    onPlayBreachSound: () -> Unit,
+    onStepLevel: (Int) -> Unit,
+    onStepMission: () -> Unit,
+    onAdvancePetStage: () -> Unit,
+    onAdvanceTreeStage: () -> Unit,
+    onFillGarden: () -> Unit,
+    onPreviewAdminBanner: () -> Unit,
+    onTestReelsPill: () -> Unit,
+    onResetFreshState: () -> Unit
 ) {
-    val ctx = LocalContext.current
-    var feedUrl by remember { mutableStateOf(RemotePosterRepository.getConfiguredUrl(ctx)) }
-    var adminId by remember { mutableStateOf(RemotePosterRepository.getAdminId(ctx)) }
-    var signingKey by remember { mutableStateOf(RemotePosterRepository.getSigningKey(ctx)) }
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Admin Poster Feed", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
-            OutlinedTextField(
-                value = feedUrl,
-                onValueChange = { next -> feedUrl = next },
-                label = { Text("HTTPS Feed URL", maxLines = 1, softWrap = false) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = adminId,
-                onValueChange = { next -> adminId = next },
-                label = { Text("Admin ID", maxLines = 1, softWrap = false) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = signingKey,
-                onValueChange = { next -> signingKey = next },
-                label = { Text("Signing Key", maxLines = 1, softWrap = false) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                onClick = { onRefreshPoster(feedUrl, adminId, signingKey) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Save & Sync Poster", maxLines = 1, softWrap = false)
+    val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId } ?: ProgressionCatalog.allPets.first()
+    val activePlot = state.selectedPlot
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("TEMP QA — 30-LV LOOP & MISSIONS", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
+                    Text(
+                        "Lv.${state.sanctuaryLevel} • Overclock=${state.isMultiPropOverclock} • Focus=${state.levelFocusDone} • Outdoor=${state.levelOutdoorDone}",
+                        color = Color(0xFFEAF3EE),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onStepLevel(1) }, modifier = Modifier.weight(1f)) {
+                            Text("Next Lv (+1)", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = onStepMission, modifier = Modifier.weight(1f)) {
+                            Text("Step Mission", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { onStepLevel(30) }, modifier = Modifier.weight(1f)) {
+                            Text("Jump +30 Lv", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = { onFastForwardHours(12) }, modifier = Modifier.weight(1f)) {
+                            Text("+12h Time", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("TEMP QA — PETS, 3x3 GARDEN & METALLIC SFX", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), maxLines = 1, softWrap = false)
+                    Text(
+                        "${activePet.name} St.${state.petGrowthStage(activePet)}/3 • Plot #${state.selectedGardenIndex + 1} St.${activePlot.stage}/4 • Mature ${state.maturePlotCount}/9",
+                        color = Color(0xFFB5C7BE),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onAdvancePetStage, modifier = Modifier.weight(1f)) {
+                            Text("Grow Pet", maxLines = 1, softWrap = false)
+                        }
+                        Button(onClick = onAdvanceTreeStage, modifier = Modifier.weight(1f)) {
+                            Text("Grow Tree", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onFillGarden, modifier = Modifier.weight(1f)) {
+                            Text("Fill 3x3", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = onSqueezePet, modifier = Modifier.weight(1f)) {
+                            Text("Squeeze", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onTriggerBreach, modifier = Modifier.weight(1f)) {
+                            Text("Breach", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = onCureBreach, modifier = Modifier.weight(1f)) {
+                            Text("Clear Breach", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = onPreviewAdminBanner, modifier = Modifier.weight(1f)) {
+                            Text("Test Banner", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = onTestReelsPill, modifier = Modifier.weight(1f)) {
+                            Text("Test Reels Pill", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    OutlinedButton(onClick = onPlayBreachSound, modifier = Modifier.fillMaxWidth()) {
+                        Text("Test Metallic RE Breach SFX", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(onClick = onResetFreshState, modifier = Modifier.fillMaxWidth()) {
+                        Text("Reset to Fresh Lv.1 State", maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
     }
@@ -1362,16 +3337,22 @@ private fun SettingsAndPermissionsScreen(
     state: PlushieState,
     overlayGranted: Boolean,
     usageGranted: Boolean,
+    notifGranted: Boolean,
     onToggleOverlay: (Boolean) -> Unit,
+    onToggleCareAlerts: (Boolean) -> Unit,
     onToggleCrt: () -> Unit,
     onToggleVoice: () -> Unit,
+    onReopenGuide: () -> Unit,
     onTestSound: () -> Unit,
+    onRequestNotifPerm: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onStartContainment: () -> Unit,
-    onRefreshPoster: (String, String, String) -> Unit = { _, _, _ -> }
+    onSaveBackup: (String) -> Unit
 ) {
+    var gmailDraft by remember(state.linkedGmail) { mutableStateOf(state.linkedGmail) }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1380,22 +3361,62 @@ private fun SettingsAndPermissionsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Minimalist & Audio Preferences", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE))
+                    Text("Save Room, Care & Audio Preferences", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Opt-In Floating Overlay", color = Color(0xFFEAF3EE))
+                        Text("Opt-In Floating Overlay", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                         Switch(checked = state.overlayEnabled, onCheckedChange = onToggleOverlay)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("CRT Scanlines", color = Color(0xFFEAF3EE))
+                        Text("Pet Care Notifications", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                        Switch(checked = state.careAlertsEnabled, onCheckedChange = onToggleCareAlerts)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("CRT Scanlines", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                         Switch(checked = state.crtScanlinesEnabled, onCheckedChange = { onToggleCrt() })
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Spoken TTS Intro", color = Color(0xFFEAF3EE))
+                        Text("Spoken TTS Intro", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                         Switch(checked = state.voiceTtsEnabled, onCheckedChange = { onToggleVoice() })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onTestSound) { Text("Test Sound") }
-                        OutlinedButton(onClick = onStartContainment) { Text("Containment Check") }
+                        OutlinedButton(onClick = onTestSound, modifier = Modifier.weight(1f)) {
+                            Text("Test Sound", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = onStartContainment, modifier = Modifier.weight(1f)) {
+                            Text("Arm Watcher", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    OutlinedButton(onClick = onReopenGuide, modifier = Modifier.fillMaxWidth()) {
+                        Text("Show First-Time Operator Guide", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Gmail Progress Snapshot", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Text(
+                        text = if (state.lastBackupAtMs > 0L) "Last snapshot saved" else "No snapshot saved yet",
+                        color = Color(0xFFB5C7BE),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    OutlinedTextField(
+                        value = gmailDraft,
+                        onValueChange = { gmailDraft = it },
+                        label = { Text("Gmail Account", maxLines = 1, softWrap = false) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onSaveBackup(gmailDraft) },
+                        enabled = gmailDraft.contains("@"),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Save Progress Snapshot", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1404,21 +3425,26 @@ private fun SettingsAndPermissionsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Android System Permissions", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE))
-                    Text("Display over other apps: ${if (overlayGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp)
-                    Text("Usage access (focus & app tracking): ${if (usageGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp)
+                    Text("Android System Permissions", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Text("Notifications (Android 13+): ${if (notifGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text("Display over other apps: ${if (overlayGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text("Usage access (Reels/Shorts & lock): ${if (usageGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    if (!notifGranted) {
+                        Button(onClick = onRequestNotifPerm, modifier = Modifier.fillMaxWidth()) {
+                            Text("Grant Notification Permission", maxLines = 1, softWrap = false)
+                        }
+                    }
                     OutlinedButton(onClick = onOpenAppSettings, modifier = Modifier.fillMaxWidth()) {
-                        Text("Open App Info Settings")
+                        Text("Open App Info Settings", maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(onClick = onOpenOverlaySettings, modifier = Modifier.fillMaxWidth()) {
-                        Text("Open Display Over Other Apps Settings")
+                        Text("Open Display Over Other Apps Settings", maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(onClick = onOpenUsageSettings, modifier = Modifier.fillMaxWidth()) {
-                        Text("Open Usage Access Settings")
+                        Text("Open Usage Access Settings", maxLines = 1, softWrap = false)
                     }
                 }
             }
         }
-        item { AdminPosterFeedCard(onRefreshPoster = onRefreshPoster) }
     }
 }

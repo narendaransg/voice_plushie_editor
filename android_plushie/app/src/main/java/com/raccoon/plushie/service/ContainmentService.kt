@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -22,6 +23,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.raccoon.plushie.MainActivity
+import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.data.PlushiePrefs
 import com.raccoon.plushie.overlay.LeonOverlayService
 
@@ -32,7 +34,10 @@ class ContainmentService : Service() {
         const val NOTIF_ID = 4042
         const val ACTION_START_LOCK = "com.raccoon.plushie.START_CONTAINMENT_LOCK"
         const val ACTION_STOP_LOCK = "com.raccoon.plushie.STOP_CONTAINMENT_LOCK"
+        const val ACTION_SHOW_REELS_PILL = "com.raccoon.plushie.SHOW_REELS_PILL"
         const val EXTRA_BLOCKED_PKGS = "extra_blocked_packages"
+        const val PKG_INSTAGRAM = "com.instagram.android"
+        const val PKG_YOUTUBE = "com.google.android.youtube"
 
         fun hasUsageStatsPermission(context: Context): Boolean {
             val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return false
@@ -46,23 +51,70 @@ class ContainmentService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var shieldView: View? = null
-    private var activeBlockedPackages: Set<String> = setOf("com.instagram.android")
+    private var reelsPillView: View? = null
+    private var activeBlockedPackages: Set<String> = setOf(PKG_INSTAGRAM, PKG_YOUTUBE)
     private var isLockActive = false
     private var warningSecondsLeft = 10
     private var interceptedPkg: String? = null
+    private var activeShortSessionPkg: String? = null
+    private var lastEventScanMs: Long = 0L
+    private var sessionScrollTicks: Int = 0
 
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (!isLockActive) return
             val prefs = PlushiePrefs(this@ContainmentService)
             val cur = prefs.loadInitial()
+            val fgPkg = detectForegroundPackage()
+            val isShortFormApp = fgPkg == PKG_INSTAGRAM || fgPkg == PKG_YOUTUBE
+
             if (!cur.isTimerRunning || cur.timerModeBreak) {
                 removeShieldOverlay()
-                handler.postDelayed(this, 1200L)
+                if (isShortFormApp) {
+                    if (activeShortSessionPkg != fgPkg) {
+                        activeShortSessionPkg = fgPkg
+                        sessionScrollTicks = 0
+                        lastEventScanMs = System.currentTimeMillis() - 2000L
+                    }
+                    val newScrolls = countRecentScrollEvents(fgPkg!!)
+                    if (newScrolls > 0) {
+                        sessionScrollTicks += newScrolls
+                        val ratio = cur.scrollsPerReel.coerceIn(1, 10)
+                        val estReels = sessionScrollTicks / ratio
+                        val rem = sessionScrollTicks % ratio
+                        if (estReels > 0) {
+                            sessionScrollTicks = rem
+                            val nextWatched = cur.dailyReelsWatched + estReels
+                            val overCap = nextWatched > cur.dailyReelsCap
+                            prefs.save(
+                                cur.copy(
+                                    dailyReelsWatched = nextWatched,
+                                    estimatedSessionReels = cur.estimatedSessionReels + estReels,
+                                    breachAlertActive = overCap || cur.breachAlertActive,
+                                    breachActive = overCap || cur.breachActive
+                                )
+                            )
+                            if (overCap) {
+                                TaskAlarmScheduler.showBreachNotification(
+                                    this@ContainmentService,
+                                    "Daily Reels/Shorts cap (${cur.dailyReelsCap}) exceeded!"
+                                )
+                            }
+                        }
+                    }
+                    val latest = prefs.loadInitial()
+                    showOrUpdateReelsPill(latest.dailyReelsWatched, latest.dailyReelsCap, fgPkg)
+                } else {
+                    activeShortSessionPkg = null
+                    sessionScrollTicks = 0
+                    removeReelsPill()
+                }
+                handler.postDelayed(this, 1000L)
                 return
             }
 
-            val fgPkg = detectForegroundPackage()
+            removeReelsPill()
+            activeShortSessionPkg = null
             val blockedNow = fgPkg != null &&
                 fgPkg != packageName &&
                 fgPkg in activeBlockedPackages
@@ -71,7 +123,17 @@ class ContainmentService : Service() {
                 if (interceptedPkg != fgPkg) {
                     interceptedPkg = fgPkg
                     warningSecondsLeft = 10
-                    prefs.save(cur.copy(sessionDistractionHits = cur.sessionDistractionHits + 1))
+                    prefs.save(
+                        cur.copy(
+                            sessionDistractionHits = cur.sessionDistractionHits + 1,
+                            breachAlertActive = true,
+                            breachActive = true
+                        )
+                    )
+                    TaskAlarmScheduler.showBreachNotification(
+                        this@ContainmentService,
+                        "Opened $fgPkg during active focus lock"
+                    )
                     try {
                         startService(
                             Intent(this@ContainmentService, LeonOverlayService::class.java).apply {
@@ -113,6 +175,7 @@ class ContainmentService : Service() {
                 warningSecondsLeft = 10
                 handler.removeCallbacks(pollRunnable)
                 removeShieldOverlay()
+                removeReelsPill()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                 } else {
@@ -121,6 +184,11 @@ class ContainmentService : Service() {
                 }
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_SHOW_REELS_PILL -> {
+                val cur = PlushiePrefs(this).loadInitial()
+                showOrUpdateReelsPill(cur.dailyReelsWatched, cur.dailyReelsCap, PKG_INSTAGRAM)
+                return START_STICKY
             }
             else -> {
                 val list = intent?.getStringArrayListExtra(EXTRA_BLOCKED_PKGS)
@@ -140,10 +208,41 @@ class ContainmentService : Service() {
         if (!hasUsageStatsPermission(this)) return null
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val end = System.currentTimeMillis()
-        val begin = end - 10_000L
-        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, begin, end)
-        if (stats.isNullOrEmpty()) return null
-        return stats.maxByOrNull { it.lastTimeUsed }?.packageName
+        val events = usm.queryEvents(end - 15_000L, end)
+        val ev = UsageEvents.Event()
+        var latestPkg: String? = null
+        var latestTs = 0L
+        while (events != null && events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            @Suppress("DEPRECATION")
+            val isResume = ev.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            if (isResume && ev.timeStamp >= latestTs && !ev.packageName.isNullOrBlank()) {
+                latestTs = ev.timeStamp
+                latestPkg = ev.packageName
+            }
+        }
+        if (latestPkg != null) return latestPkg
+        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 10_000L, end)
+        return stats?.maxByOrNull { it.lastTimeUsed }?.packageName
+    }
+
+    private fun countRecentScrollEvents(targetPkg: String): Int {
+        if (!hasUsageStatsPermission(this)) return 0
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return 0
+        val now = System.currentTimeMillis()
+        val start = if (lastEventScanMs > 0L) lastEventScanMs else now - 1500L
+        lastEventScanMs = now
+        val events = usm.queryEvents(start, now) ?: return 0
+        val ev = UsageEvents.Event()
+        var count = 0
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            if (ev.packageName == targetPkg && ev.eventType == UsageEvents.Event.USER_INTERACTION) {
+                count += 1
+            }
+        }
+        return count
     }
 
     private fun exitBlockedAppToHome() {
@@ -154,6 +253,97 @@ class ContainmentService : Service() {
             }
             startActivity(homeIntent)
         } catch (_: Exception) {
+        }
+    }
+
+    private fun showOrUpdateReelsPill(watched: Int, cap: Int, pkg: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) return
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        windowManager = wm
+        val appTag = if (pkg == PKG_YOUTUBE) "Shorts" else "Reels"
+        val label = "$appTag: $watched / $cap"
+
+        val existing = reelsPillView
+        if (existing != null) {
+            existing.findViewById<TextView>(android.R.id.text1)?.text = label
+            return
+        }
+
+        val pill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(24, 10, 24, 10)
+            setBackgroundColor(0xE6101B16.toInt())
+        }
+        val tv = TextView(this).apply {
+            id = android.R.id.text1
+            text = label
+            setTextColor(0xFF39D98A.toInt())
+            textSize = 12f
+        }
+        val plusBtn = Button(this).apply {
+            text = "+1"
+            textSize = 11f
+            minHeight = 0
+            minWidth = 0
+            setPadding(16, 4, 16, 4)
+            setOnClickListener {
+                val prefs = PlushiePrefs(this@ContainmentService)
+                val cur = prefs.loadInitial()
+                val nextCount = cur.dailyReelsWatched + 1
+                val overCap = nextCount > cur.dailyReelsCap
+                prefs.save(
+                    cur.copy(
+                        dailyReelsWatched = nextCount,
+                        breachAlertActive = overCap || cur.breachAlertActive,
+                        breachActive = overCap || cur.breachActive
+                    )
+                )
+                if (overCap) {
+                    TaskAlarmScheduler.showBreachNotification(
+                        this@ContainmentService,
+                        "Daily Reels/Shorts cap (${cur.dailyReelsCap}) exceeded!"
+                    )
+                }
+                tv.text = "$appTag: $nextCount / $cap"
+            }
+        }
+        pill.addView(tv)
+        pill.addView(plusBtn)
+
+        @Suppress("DEPRECATION")
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = 48
+        }
+
+        try {
+            wm.addView(pill, params)
+            reelsPillView = pill
+        } catch (_: Exception) {
+            reelsPillView = null
+        }
+    }
+
+    private fun removeReelsPill() {
+        val v = reelsPillView ?: return
+        try {
+            windowManager?.removeView(v)
+        } catch (_: Exception) {
+        } finally {
+            reelsPillView = null
         }
     }
 
@@ -263,8 +453,8 @@ class ContainmentService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-            .setContentTitle("Save Room Bio-Shield Armed")
-            .setContentText("10s warning before exiting blocked apps during focus blocks")
+            .setContentTitle("Save Room Bio-Shield & Reels Pill")
+            .setContentText("Monitors focus lock & outside-focus Reels/Shorts")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setContentIntent(pi)
@@ -287,6 +477,7 @@ class ContainmentService : Service() {
         isLockActive = false
         handler.removeCallbacks(pollRunnable)
         removeShieldOverlay()
+        removeReelsPill()
         super.onDestroy()
     }
 

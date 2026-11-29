@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
@@ -28,6 +27,8 @@ class TaskAlarmReceiver : BroadcastReceiver() {
 object TaskAlarmScheduler {
     const val CHANNEL_ID = "raccoon_task_alerts"
     const val CARE_CHANNEL_ID = "raccoon_care_alerts"
+    const val BREACH_NOTIF_ID = 7799
+    const val CARE_NOTIF_ID = 7701
     const val EXTRA_TASK_TITLE = "extra_task_title"
     const val EXTRA_TASK_ID = "extra_task_id"
 
@@ -111,8 +112,8 @@ object TaskAlarmScheduler {
         )
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle("Save Room Scheduled Task")
-            .setContentText(title)
+            .setContentTitle("Save Room Mission Ready")
+            .setContentText("$title — Tap to lock in & earn FP")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pi)
@@ -129,13 +130,13 @@ object TaskAlarmScheduler {
         }
         val pi = PendingIntent.getActivity(
             context,
-            7701,
+            CARE_NOTIF_ID,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notif = NotificationCompat.Builder(context, CARE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.star_on)
-            .setContentTitle("Specimen #AX-01 Care Alert")
+            .setContentTitle("Save Room Sanctuary Check-In")
             .setContentText(message)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
@@ -143,7 +144,36 @@ object TaskAlarmScheduler {
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(7701, notif)
+        nm.notify(CARE_NOTIF_ID, notif)
+    }
+
+    fun showBreachNotification(context: Context, reason: String) {
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            BREACH_NOTIF_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("BIOHAZARD BREACH DETECTED")
+            .setContentText("$reason — Return to Save Room to administer Green Herb")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .build()
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(BREACH_NOTIF_ID, notif)
+    }
+
+    fun cancelBreachNotification(context: Context) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(BREACH_NOTIF_ID)
     }
 
     private fun ensureChannel(context: Context) {

@@ -38,14 +38,18 @@ class SaveRoomSoundEffects(private val context: Context) {
             "sfx_typewriter_save",
             "sfx_herb_chime",
             "sfx_shield_alert",
+            "sfx_breach_metallic",
             "sfx_level_up",
             "sfx_tree_grow",
-            "sfx_ui_tap"
+            "sfx_ui_tap",
+            "sfx_mystery_box",
+            "sfx_choc_rare",
+            "sfx_cheer_chime",
+            "sfx_calendar_stamp"
         ).forEach { loadRawSound(it) }
 
         tts = TextToSpeech(context.applicationContext) { status ->
             ttsReady = (status == TextToSpeech.SUCCESS)
-            Log.i("SaveRoomAudio", "TTS init status=$status ready=$ttsReady")
             if (ttsReady) {
                 tts?.language = Locale.US
             }
@@ -55,73 +59,72 @@ class SaveRoomSoundEffects(private val context: Context) {
     private fun loadRawSound(name: String) {
         val resId = context.resources.getIdentifier(name, "raw", context.packageName)
         if (resId != 0) {
-            val id = soundPool.load(context, resId, 1)
-            loadedIds[name] = id
-        } else {
-            Log.w("SaveRoomAudio", "Missing raw resource: $name")
+            loadedIds[name] = soundPool.load(context, resId, 1)
         }
     }
 
-    fun playUiTap() {
-        if (!playFromPool("sfx_ui_tap")) {
-            playRawFallback("sfx_ui_tap")
+    fun playPetSqueeze() {
+        if (!playFromPool("sfx_cheer_chime")) playHerbChime()
+    }
+
+    fun playBreachAlarm() {
+        if (!playFromPool("sfx_breach_metallic") && !playRawFallback("sfx_breach_metallic")) {
+            if (!playFromPool("sfx_shield_alert")) playRawFallback("sfx_shield_alert")
         }
+    }
+
+    fun playMysteryBox() {
+        if (!playFromPool("sfx_mystery_box") && !playRawFallback("sfx_mystery_box")) playLevelUp()
+    }
+
+    fun playRareChoc() {
+        if (!playFromPool("sfx_choc_rare") && !playRawFallback("sfx_choc_rare")) playLevelUp()
+    }
+
+    fun playCheerChime() {
+        if (!playFromPool("sfx_cheer_chime") && !playRawFallback("sfx_cheer_chime")) playHerbChime()
+    }
+
+    fun playCalendarStamp() {
+        if (!playFromPool("sfx_calendar_stamp") && !playRawFallback("sfx_calendar_stamp")) playTypewriterSave()
+    }
+
+    fun playSaveRoomConfirm() = playTypewriterSave()
+
+    fun playUiTap() {
+        if (!playFromPool("sfx_ui_tap")) playRawFallback("sfx_ui_tap")
     }
 
     fun playTypewriterSave() {
-        if (!playFromPool("sfx_typewriter_save")) {
-            playRawFallback("sfx_typewriter_save")
-        }
+        if (!playFromPool("sfx_typewriter_save")) playRawFallback("sfx_typewriter_save")
     }
 
     fun playHerbChime() {
-        if (!playFromPool("sfx_herb_chime")) {
-            playRawFallback("sfx_herb_chime")
-        }
+        if (!playFromPool("sfx_herb_chime")) playRawFallback("sfx_herb_chime")
     }
 
-    fun playShieldAlert() {
-        if (!playFromPool("sfx_shield_alert")) {
-            playRawFallback("sfx_shield_alert")
-        }
-    }
+    fun playShieldAlert() = playBreachAlarm()
 
     fun playLevelUp() {
-        if (!playFromPool("sfx_level_up")) {
-            playRawFallback("sfx_level_up")
-        }
+        if (!playFromPool("sfx_level_up")) playRawFallback("sfx_level_up")
     }
 
     fun playTreeGrow() {
-        if (!playFromPool("sfx_tree_grow")) {
-            playRawFallback("sfx_tree_grow")
-        }
+        if (!playFromPool("sfx_tree_grow")) playRawFallback("sfx_tree_grow")
     }
 
     fun playOpeningPunchline(enableVoice: Boolean = false) {
-        Log.i("SaveRoomAudio", "playOpeningPunchline enableVoice=$enableVoice")
-        if (!playRawFallback("sfx_re_intro")) {
-            playHerbChime()
-        }
+        if (!playRawFallback("sfx_re_intro")) playHerbChime()
         if (enableVoice && ttsReady) {
-            val code = tts?.speak(
-                "Save room secured. Stay sharp.",
-                TextToSpeech.QUEUE_FLUSH,
-                null,
-                "save_room_intro"
-            )
-            Log.i("SaveRoomAudio", "TTS speak code=$code")
+            tts?.speak("Save room secured. Stay sharp.", TextToSpeech.QUEUE_FLUSH, null, "save_room_intro")
         }
     }
 
     private fun playFromPool(key: String): Boolean {
         val sid = loadedIds[key] ?: return false
         return try {
-            val streamId = soundPool.play(sid, 0.92f, 0.92f, 1, 0, 1.0f)
-            Log.i("SaveRoomAudio", "SoundPool play $key -> streamId=$streamId")
-            streamId != 0
-        } catch (e: Exception) {
-            Log.w("SaveRoomAudio", "SoundPool error for $key: ${e.message}")
+            soundPool.play(sid, 0.90f, 0.90f, 1, 0, 1.0f) != 0
+        } catch (_: Exception) {
             false
         }
     }
@@ -137,23 +140,9 @@ class SaveRoomSoundEffects(private val context: Context) {
                 it.release()
                 if (mediaPlayer === it) mediaPlayer = null
             }
-            mp.setOnErrorListener { player, what, extra ->
-                Log.w("SaveRoomAudio", "MediaPlayer error name=$name what=$what extra=$extra")
-                player.release()
-                if (mediaPlayer === player) mediaPlayer = null
-                true
-            }
-            mainHandler.post {
-                try {
-                    mp.start()
-                    Log.i("SaveRoomAudio", "MediaPlayer started $name")
-                } catch (e: Exception) {
-                    Log.w("SaveRoomAudio", "MediaPlayer start failed $name: ${e.message}")
-                }
-            }
+            mainHandler.post { runCatching { mp.start() } }
             true
-        } catch (e: Exception) {
-            Log.w("SaveRoomAudio", "playRawFallback failed $name: ${e.message}")
+        } catch (_: Exception) {
             false
         }
     }

@@ -19,9 +19,9 @@ class SensorRig(
     private val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
-    private val proxSensor = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
 
     private var lastShakeTimeMs = 0L
+    private var faceDownCandidateSinceMs = 0L
     private var lastFaceDown = false
     private var lastLowLight = false
     private var pitch = 0f
@@ -31,11 +31,11 @@ class SensorRig(
         accelSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         gyroSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         lightSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
-        proxSensor?.let { sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
     }
 
     fun stop() {
         sensorManager.unregisterListener(this)
+        faceDownCandidateSinceMs = 0L
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -44,22 +44,36 @@ class SensorRig(
                 val x = event.values[0]
                 val y = event.values[1]
                 val z = event.values[2]
-                val gForce = sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH
                 val now = System.currentTimeMillis()
-                if (gForce > 2.35 && now - lastShakeTimeMs > 1400L) {
+                val gForce = sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH
+
+                if (gForce > 2.55 && now - lastShakeTimeMs > 1500L) {
                     lastShakeTimeMs = now
                     onShakeDetected()
                 }
-                val faceDown = z < -7.5f
-                if (faceDown != lastFaceDown) {
-                    lastFaceDown = faceDown
-                    onFaceDownChanged(faceDown)
+
+                // Require sustained upside-down / face-down orientation (z < -8.2f) for 1500ms
+                // Avoid triggering on brief lift or proximity spikes
+                val invertedNow = z < -8.2f && gForce in 0.75..1.35
+                if (invertedNow) {
+                    if (faceDownCandidateSinceMs == 0L) {
+                        faceDownCandidateSinceMs = now
+                    } else if (!lastFaceDown && (now - faceDownCandidateSinceMs) >= 1500L) {
+                        lastFaceDown = true
+                        onFaceDownChanged(true)
+                    }
+                } else {
+                    faceDownCandidateSinceMs = 0L
+                    if (lastFaceDown) {
+                        lastFaceDown = false
+                        onFaceDownChanged(false)
+                    }
                 }
             }
 
             Sensor.TYPE_GYROSCOPE -> {
-                roll = (roll + event.values[0] * 0.12f).coerceIn(-1f, 1f)
-                pitch = (pitch + event.values[1] * 0.12f).coerceIn(-1f, 1f)
+                roll = (roll + event.values[0] * 0.10f).coerceIn(-1f, 1f)
+                pitch = (pitch + event.values[1] * 0.10f).coerceIn(-1f, 1f)
                 onTiltChanged(pitch, roll)
             }
 
@@ -69,15 +83,6 @@ class SensorRig(
                 if (lowLight != lastLowLight) {
                     lastLowLight = lowLight
                     onLowLightChanged(lowLight)
-                }
-            }
-
-            Sensor.TYPE_PROXIMITY -> {
-                val maxRange = event.sensor.maximumRange
-                val near = event.values[0] < maxRange && event.values[0] < 3f
-                if (near && !lastFaceDown) {
-                    lastFaceDown = true
-                    onFaceDownChanged(true)
                 }
             }
         }
