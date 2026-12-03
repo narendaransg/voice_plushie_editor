@@ -34,6 +34,17 @@ data class FeedbackEntry(
 )
 
 object RemotePosterRepository {
+    private const val SPOT_BADGE = "SPOTLIGHT · SAVE ROOM"
+    private val offlineSpotlights = listOf(
+        SaveRoomPoster("spot-pet", "Your pet misses you", "A quick pet and squeeze keeps the bond up. Rations refill fullness.", SPOT_BADGE, targetSection = "SANCTUARY", ctaLabel = "Visit your pet"),
+        SaveRoomPoster("spot-plan", "Plan the day in one minute", "Write today's three tasks in Attaché. The top three show on home.", SPOT_BADGE, targetSection = "TASKS", ctaLabel = "Open Tasks"),
+        SaveRoomPoster("spot-streak", "Look at that streak", "Every focus day lights up a square on the calendar.", SPOT_BADGE, targetSection = "CALENDAR", ctaLabel = "See calendar"),
+        SaveRoomPoster("spot-shop", "Supply drop in the shop", "Energy Rations and Scout Beacons are in stock.", SPOT_BADGE, targetSection = "MARKETPLACE", ctaLabel = "Visit the shop"),
+        SaveRoomPoster("spot-squad", "The squad wants to cheer", "Open the Motivation Corner and let them dance.", SPOT_BADGE, targetSection = "MOTIVATION", ctaLabel = "Squad cheer"),
+        SaveRoomPoster("spot-backup", "Keep your progress safe", "Save a backup file once a week, to your phone or Drive.", SPOT_BADGE, targetSection = "SETTINGS", ctaLabel = "Back up now"),
+        SaveRoomPoster("spot-loop", "One step up the loop", "Check what today's level asks for: focus, reels cap, outdoors.", SPOT_BADGE, targetSection = "LEVELS", ctaLabel = "Open 30-Lv Loop")
+    )
+
     private const val PREFS_NAME = "raccoon_poster_prefs"
     private const val KEY_ENDPOINT_URL = "remote_poster_https_url"
     private const val KEY_ADMIN_ID = "admin_creator_id"
@@ -159,7 +170,11 @@ object RemotePosterRepository {
         }
 
         if (candidates.isEmpty()) {
-            candidates = listOf(defaultPoster)
+            // Offline: rotate a built-in spotlight each day (id carries the date, so dismissing lasts one day)
+            val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
+            val dayKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(now))
+            val spot = offlineSpotlights[day % offlineSpotlights.size]
+            candidates = listOf(spot.copy(posterId = "${spot.posterId}-$dayKey"), defaultPoster)
         }
 
         candidates.firstOrNull { p ->

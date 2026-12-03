@@ -558,6 +558,9 @@ fun SaveRoomApp(
             "cure" -> snackbarHostState.showSnackbar("Use a Green Herb on the breach banner to cure it.")
             "tasks" -> snackbarHostState.showSnackbar("Your task alarm — here's your list.")
             "pet" -> snackbarHostState.showSnackbar("Your pet is waiting in Pets & Garden.")
+            "box" -> snackbarHostState.showSnackbar("Your Mystery Box is just below the timer.")
+            "streak" -> snackbarHostState.showSnackbar("Pick 15 minutes and start — that keeps the streak.")
+            "garden" -> snackbarHostState.showSnackbar("Switch to 3x3 Garden to sell the full harvest.")
             else -> {}
         }
         onDeepLinkHandled()
@@ -3878,7 +3881,7 @@ private fun SettingsAndPermissionsScreen(
                         Switch(checked = state.overlayEnabled, onCheckedChange = onToggleOverlay)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Pet Care Notifications", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                        Text("Pet care & daily reminders", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                         Switch(checked = state.careAlertsEnabled, onCheckedChange = onToggleCareAlerts)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

@@ -48,6 +48,7 @@ class AxolotlCareService : Service() {
             )
             prefs.save(updated)
             postLiveNotification(nextHunger, nextBond, updated.focusStreakDays)
+            SaveRoomReminders.check(this@AxolotlCareService, updated)
             sendBroadcast(Intent(ACTION_CARE_UPDATED).setPackage(packageName))
             handler.postDelayed(this, 45_000L)
         }
