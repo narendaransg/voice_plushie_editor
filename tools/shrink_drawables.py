@@ -41,7 +41,7 @@ def main():
         if (nw, nh) != (w, h):
             im = im.resize((nw, nh), Image.LANCZOS)
         buf = io.BytesIO()
-        im.save(buf, "WEBP", quality=90, alpha_quality=100, method=6)
+        im.save(buf, "WEBP", quality=90, alpha_quality=100, method=4)
         size1 = buf.tell()
         before += size0
         if size1 > size0 * 0.9:
