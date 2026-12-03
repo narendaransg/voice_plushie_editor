@@ -58,14 +58,16 @@ case "$SUBCMD" in
         MESSAGE="${3:-New Save Room update live.}"
         ADMIN_ID="${PLUSHIE_ADMIN_ID:-narendaransg}"
         SIGNING_KEY="${PLUSHIE_SIGNING_KEY:-}"
+        TARGET="${4:-}"      # optional: AppSection to open, e.g. SANCTUARY
+        CTA="${5:-}"         # optional: button label, e.g. "Explore 3x3 Garden"
 
         python3 - "$POSTER_ID" "$TITLE" "$MESSAGE" \
-            "$ADMIN_ID" "$SIGNING_KEY" <<'PY'
+            "$ADMIN_ID" "$SIGNING_KEY" "$TARGET" "$CTA" <<'PY'
 import hashlib
 import json
 import sys
 
-poster_id, title, message, admin_id, signing_key = sys.argv[1:6]
+poster_id, title, message, admin_id, signing_key, target, cta = sys.argv[1:8]
 
 entry = {
     "poster_id": poster_id,
@@ -75,6 +77,10 @@ entry = {
     "badge_tag": "ADMIN VERIFIED",
     "min_version": 1
 }
+
+if target and cta:
+    entry["target_section"] = target
+    entry["cta_label"] = cta
 
 if signing_key:
     payload = f"{poster_id}|{title}|{message}|{signing_key}"
@@ -143,6 +149,7 @@ BUILD & ANDROID
 
 ADMIN POSTER
   plushie post "drop-003" "NIGHT OPS" "Update live."
+  plushie post "drop-004" "GARDEN" "New sapling!" SANCTUARY "Explore 3x3 Garden"
 
 ANDROID AUDIO LOGS
   plushie logs

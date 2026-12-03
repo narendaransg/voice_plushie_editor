@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import com.raccoon.plushie.nav.DeepLinks
 import com.raccoon.plushie.MainActivity
 import com.raccoon.plushie.data.PlushiePrefs
 
@@ -96,15 +97,7 @@ class AxolotlCareService : Service() {
     }
 
     private fun buildLiveNotification(hunger: Int, bond: Int, streak: Int): Notification {
-        val openIntent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val pi = PendingIntent.getActivity(
-            this,
-            7710,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = DeepLinks.pending(this, 7710, "SANCTUARY", "pet")
 
         val statusMood = when {
             hunger <= 30 -> "Hungry! Needs Herb snack"
@@ -143,3 +136,4 @@ class AxolotlCareService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 }
+

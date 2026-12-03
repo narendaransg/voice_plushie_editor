@@ -42,7 +42,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Pets
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Work
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.raccoon.plushie.nav.DeepLinks
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -149,6 +159,35 @@ private enum class AppSection(val title: String) {
     LAB("QA Test Lab")
 }
 
+/** Short labels for the sub-tab pills inside a bottom tab. */
+private val AppSection.shortLabel: String
+    get() = when (this) {
+        AppSection.HOME -> "Save Room"
+        AppSection.SANCTUARY -> "Pets & Garden"
+        AppSection.RE_VAULT -> "Vault"
+        AppSection.MARKETPLACE -> "Shop"
+        AppSection.LEVELS -> "30-Lv Loop"
+        AppSection.HISTORY -> "History"
+        AppSection.MOTIVATION -> "Motivation"
+        AppSection.REELS_FRIENDS -> "Stats"
+        AppSection.SETTINGS -> "Settings"
+        AppSection.LAB -> "QA Lab"
+    }
+
+/** Four bottom tabs, one job each. Every existing screen keeps working underneath. */
+private enum class MainTab(val label: String, val icon: ImageVector, val sections: List<AppSection>) {
+    SAVE_ROOM("Save Room", Icons.Default.Timer, listOf(AppSection.HOME)),
+    SANCTUARY("Sanctuary", Icons.Default.Pets, listOf(AppSection.SANCTUARY, AppSection.RE_VAULT, AppSection.MARKETPLACE)),
+    ATTACHE("Attaché", Icons.Default.Work, listOf(AppSection.LEVELS, AppSection.HISTORY)),
+    COMMS("Comms", Icons.Default.Forum, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.SETTINGS, AppSection.LAB));
+
+    fun visibleSections(): List<AppSection> =
+        if (ENABLE_QA_LAB) sections else sections.filterNot { it == AppSection.LAB }
+}
+
+private fun tabOf(section: AppSection): MainTab =
+    MainTab.entries.first { section in it.sections }
+
 private val SaveRoomDarkScheme = darkColorScheme(
     primary = Color(0xFF39D98A),
     onPrimary = Color(0xFF07130D),
@@ -164,13 +203,47 @@ private val SaveRoomDarkScheme = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    // Section name (and optional feature) asked for by a notification or poster
+    private val deepLinkTarget = mutableStateOf<Pair<String, String?>?>(null)
+    // Gate pass: ask for the passcode again when returning after more than 60 s away
+    private val lockRequests = mutableIntStateOf(0)
+    private var stoppedAtMs = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readDeepLink(intent)
         setContent {
             MaterialTheme(colorScheme = SaveRoomDarkScheme) {
-                SaveRoomApp()
+                SaveRoomApp(
+                    deepLink = deepLinkTarget.value,
+                    onDeepLinkHandled = { deepLinkTarget.value = null },
+                    lockRequests = lockRequests.intValue
+                )
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAtMs = System.currentTimeMillis()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (stoppedAtMs != 0L && System.currentTimeMillis() - stoppedAtMs > 60_000L) {
+            lockRequests.intValue += 1
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readDeepLink(intent)
+    }
+
+    private fun readDeepLink(intent: Intent?) {
+        val target = intent?.getStringExtra(DeepLinks.EXTRA_TARGET_SECTION) ?: return
+        deepLinkTarget.value = target to intent.getStringExtra(DeepLinks.EXTRA_HIGHLIGHT_FEATURE)
     }
 }
 
@@ -448,7 +521,11 @@ private fun TopResourceStrip(state: PlushieState) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SaveRoomApp() {
+fun SaveRoomApp(
+    deepLink: Pair<String, String?>? = null,
+    onDeepLinkHandled: () -> Unit = {},
+    lockRequests: Int = 0
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -459,7 +536,21 @@ fun SaveRoomApp() {
         if (ENABLE_QA_LAB) AppSection.entries else AppSection.entries.filterNot { it == AppSection.LAB }
     }
     var section by remember { mutableStateOf(AppSection.HOME) }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    // Deep links: jump straight to the section a notification or poster asked for
+    LaunchedEffect(deepLink) {
+        val target = deepLink ?: return@LaunchedEffect
+        AppSection.entries.firstOrNull { it.name == target.first }
+            ?.takeIf { it != AppSection.LAB || ENABLE_QA_LAB }
+            ?.let { section = it }
+        when (target.second) {
+            "cure" -> snackbarHostState.showSnackbar("Use a Green Herb on the breach banner to cure it.")
+            "tasks" -> snackbarHostState.showSnackbar("Your task alarm — check Today's tasks.")
+            "pet" -> snackbarHostState.showSnackbar("Your pet is waiting in Pets & Garden.")
+            else -> {}
+        }
+        onDeepLinkHandled()
+    }
 
     var timerRunning by remember { mutableStateOf(false) }
     var remainingSeconds by remember { mutableIntStateOf(25 * 60) }
@@ -809,6 +900,14 @@ fun SaveRoomApp() {
         }
     }
 
+    // Fresh start of the app, or back after more than 60 s away: show the gate pass again
+    LaunchedEffect(lockRequests) {
+        if (state.doorUnlocked) {
+            passcodeDraft = ""
+            updateState { it.copy(doorUnlocked = false) }
+        }
+    }
+
     if (!state.doorUnlocked) {
         EntryGateScreen(
             operatorName = state.operatorName,
@@ -832,63 +931,39 @@ fun SaveRoomApp() {
         return
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = Color(0xFF121B17)) {
-                Text("SAVE ROOM PLUSHIE", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp), maxLines = 1, softWrap = false)
-                Text(
-                    text = "${state.operatorName.ifBlank { "Operator" }} • ${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} • ${state.focusPoints} FP",
-                    color = Color(0xFFB5C7BE),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    maxLines = 1,
-                    softWrap = false
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                visibleSections.forEach { dest ->
-                    val selected = dest == section
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (selected) Color(0xFF1F3329) else Color.Transparent)
-                            .clickable {
-                                soundEffects.playUiTap()
-                                section = dest
-                                scope.launch { drawerState.close() }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = dest.title,
-                            color = if (selected) Color(0xFF39D98A) else Color(0xFFEAF3EE),
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-    ) {
+    run {
         Scaffold(
             containerColor = if (lowLightNightOps) Color(0xFF070B09) else Color(0xFF0B100E),
             snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                NavigationBar(containerColor = Color(0xFF101814)) {
+                    val current = tabOf(section)
+                    MainTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = tab == current,
+                            onClick = {
+                                soundEffects.playUiTap()
+                                if (tab != current) section = tab.visibleSections().first()
+                            },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { Text(tab.label, maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color(0xFF34D399),
+                                selectedTextColor = Color(0xFF34D399),
+                                indicatorColor = Color(0xFF1E4D38),
+                                unselectedIconColor = Color(0xFF9CB3A8),
+                                unselectedTextColor = Color(0xFF9CB3A8)
+                            )
+                        )
+                    }
+                }
+            },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF111915)),
-                    navigationIcon = {
-                        IconButton(onClick = {
-                            soundEffects.playUiTap()
-                            scope.launch { drawerState.open() }
-                        }) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color(0xFFEAF3EE))
-                        }
-                    },
                     title = {
                         Text(
-                            text = "${section.title} • ${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)}",
+                            text = tabOf(section).label,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFFEAF3EE),
@@ -916,11 +991,50 @@ fun SaveRoomApp() {
             ) {
                 TopResourceStrip(state = state)
 
+                val subSections = tabOf(section).visibleSections()
+                if (subSections.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        subSections.forEach { sub ->
+                            val on = sub == section
+                            Box(
+                                modifier = Modifier
+                                    .background(if (on) Color(0xFF1E4D38) else Color(0xFF151E19), RoundedCornerShape(12.dp))
+                                    .border(1.dp, if (on) Color(0xFF34D399) else Color(0xFF23332B), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        soundEffects.playUiTap()
+                                        section = sub
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    sub.shortLabel,
+                                    color = if (on) Color(0xFFECFDF5) else Color(0xFF9CB3A8),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize().weight(1f)) {
                     when (section) {
                         AppSection.HOME -> MinimalHomeScreen(
                             state = state,
                             activePoster = activePoster,
+                            onPosterCta = { name ->
+                                AppSection.entries.firstOrNull { it.name == name }
+                                    ?.takeIf { it != AppSection.LAB }
+                                    ?.let { section = it }
+                            },
                             sensorStatus = sensorStatus,
                             lowLightNightOps = lowLightNightOps,
                             remainingSeconds = remainingSeconds,
@@ -1867,6 +1981,7 @@ private fun StreakCalendarCard(state: PlushieState) {
 private fun MinimalHomeScreen(
     state: PlushieState,
     activePoster: SaveRoomPoster?,
+    onPosterCta: (String) -> Unit = {},
     sensorStatus: String,
     lowLightNightOps: Boolean,
     remainingSeconds: Int,
@@ -1939,6 +2054,11 @@ private fun MinimalHomeScreen(
                         Text(activePoster.badgeTag, color = Color(0xFFE5B54B), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         Text(activePoster.title, color = Color(0xFFEAF3EE), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         Text(activePoster.message, color = Color(0xFFB5C7BE), fontSize = 12.sp)
+                        if (activePoster.targetSection.isNotBlank() && activePoster.ctaLabel.isNotBlank()) {
+                            OutlinedButton(onClick = { onPosterCta(activePoster.targetSection) }) {
+                                Text(activePoster.ctaLabel, maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
                 }
             }
@@ -2842,7 +2962,8 @@ private fun MotivationCornerScreen(
     onStartQuickFocus: () -> Unit
 ) {
     val squad = ProgressionCatalog.allPets.filter { it.id in state.unlockedPetIds }
-    var fastTick by remember { mutableIntStateOf(0) }
+    var fastTick by remember { mutableIntStateOf(0) }   // quotes: slow
+    var danceTick by remember { mutableIntStateOf(0) }  // squad dance frames: fast
     var cuteActionTag by remember { mutableStateOf("Happy Hop!") }
 
     val cuteActions = listOf("Happy Hop!", "Heart Burst!", "Star Wiggle!", "Cozy Spin!", "Squad Salute!")
@@ -2854,12 +2975,20 @@ private fun MotivationCornerScreen(
         "Small focus blocks stack into massive 30-level loops!"
     )
 
-    // Faster 2.6s quote & cute reaction cadence
+    // Calm cadence: one quote every 20 s (was 2.6 s) so it doesn't pull focus
     LaunchedEffect(Unit) {
         while (true) {
-            delay(2600L)
+            delay(20_000L)
             fastTick += 1
             cuteActionTag = cuteActions[Random.nextInt(cuteActions.size)]
+        }
+    }
+
+    // The squad keeps dancing: a new cheer frame / hop every 650 ms
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(650L)
+            danceTick += 1
         }
     }
 
@@ -2908,7 +3037,7 @@ private fun MotivationCornerScreen(
                     squad.chunked(3).forEachIndexed { rowIdx, rowPets ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             rowPets.forEachIndexed { colIdx, pet ->
-                                val jumpOffset = if ((fastTick + rowIdx + colIdx) % 2 == 0) (-5).dp else 0.dp
+                                val jumpOffset = if ((danceTick + rowIdx + colIdx) % 2 == 0) (-5).dp else 0.dp
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
@@ -2924,7 +3053,7 @@ private fun MotivationCornerScreen(
                                         breach = false,
                                         roaming = false,
                                         cheering = true,
-                                        animTick = fastTick + colIdx,
+                                        animTick = danceTick + colIdx,
                                         modifier = Modifier.size(68.dp)
                                     )
                                     Text(
@@ -3448,3 +3577,4 @@ private fun SettingsAndPermissionsScreen(
         }
     }
 }
+

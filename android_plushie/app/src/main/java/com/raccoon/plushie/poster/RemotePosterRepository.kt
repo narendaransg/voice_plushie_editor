@@ -19,7 +19,10 @@ data class SaveRoomPoster(
     val badgeTag: String = "CREATOR DISPATCH · VERIFIED",
     val adminId: String = "",
     val minVersionCode: Int = 1,
-    val expiresAtEpochMs: Long = Long.MAX_VALUE
+    val expiresAtEpochMs: Long = Long.MAX_VALUE,
+    // Deep link: which AppSection the poster's button opens (e.g. "SANCTUARY"), and its label
+    val targetSection: String = "",
+    val ctaLabel: String = ""
 )
 
 @Immutable
@@ -271,7 +274,10 @@ object RemotePosterRepository {
             badgeTag = obj.optString("badge_tag", "ADMIN VERIFIED").take(64),
             adminId = adminId.ifBlank { expectedAdmin },
             minVersionCode = obj.optInt("min_version", 1),
-            expiresAtEpochMs = obj.optLong("expires_at", Long.MAX_VALUE)
+            expiresAtEpochMs = obj.optLong("expires_at", Long.MAX_VALUE),
+            targetSection = obj.optString("target_section", "").trim().take(32),
+            ctaLabel = obj.optString("cta_label", "").trim().take(28)
         )
     }
 }
+

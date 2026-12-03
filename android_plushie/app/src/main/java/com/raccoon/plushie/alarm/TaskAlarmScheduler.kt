@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.Build
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import com.raccoon.plushie.nav.DeepLinks
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.raccoon.plushie.MainActivity
@@ -101,15 +102,7 @@ object TaskAlarmScheduler {
 
     fun showTaskNotification(context: Context, notifId: Int, title: String) {
         ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            notifId,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = DeepLinks.pending(context, notifId, "HOME", "tasks")
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Save Room Mission Ready")
@@ -125,15 +118,7 @@ object TaskAlarmScheduler {
 
     fun showCareNotification(context: Context, message: String) {
         ensureCareChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            CARE_NOTIF_ID,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = DeepLinks.pending(context, CARE_NOTIF_ID, "SANCTUARY", "pet")
         val notif = NotificationCompat.Builder(context, CARE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.star_on)
             .setContentTitle("Save Room Sanctuary Check-In")
@@ -149,15 +134,7 @@ object TaskAlarmScheduler {
 
     fun showBreachNotification(context: Context, reason: String) {
         ensureChannel(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            BREACH_NOTIF_ID,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val pi = DeepLinks.pending(context, BREACH_NOTIF_ID, "HOME", "cure")
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle("BIOHAZARD BREACH DETECTED")
@@ -165,6 +142,7 @@ object TaskAlarmScheduler {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setOngoing(true)
             .setContentIntent(pi)
+            .addAction(0, "Cure with Herb", pi)
             .build()
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -204,3 +182,4 @@ object TaskAlarmScheduler {
         }
     }
 }
+
