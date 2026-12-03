@@ -25,6 +25,8 @@ import androidx.core.app.NotificationCompat
 import com.raccoon.plushie.MainActivity
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.data.PlushiePrefs
+import com.raccoon.plushie.music.MusicDeck
+import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.overlay.LeonOverlayService
 
 class ContainmentService : Service() {
@@ -76,7 +78,8 @@ class ContainmentService : Service() {
                         sessionScrollTicks = 0
                         lastEventScanMs = System.currentTimeMillis() - 2000L
                     }
-                    val newScrolls = countRecentScrollEvents(fgPkg!!)
+                    // The accessibility reel counter does the counting when it is on; avoid double counts.
+                    val newScrolls = if (ReelsCounter.watcherEnabled(this@ContainmentService)) 0 else countRecentScrollEvents(fgPkg!!)
                     if (newScrolls > 0) {
                         sessionScrollTicks += newScrolls
                         val ratio = cur.scrollsPerReel.coerceIn(1, 10)
@@ -103,17 +106,27 @@ class ContainmentService : Service() {
                         }
                     }
                     val latest = prefs.loadInitial()
-                    showOrUpdateReelsPill(latest.dailyReelsWatched, latest.dailyReelsCap, fgPkg)
+                    val now = System.currentTimeMillis()
+                    if (latest.dailyReelsWatched >= latest.dailyReelsCap && now > frictionPassUntil) {
+                        // Over today's cap: a pause card first, never a hard block
+                        removeReelsPill()
+                        showOrUpdateFriction(latest.dailyReelsWatched, latest.dailyReelsCap)
+                    } else {
+                        removeFriction()
+                        showOrUpdateReelsPill(latest.dailyReelsWatched, latest.dailyReelsCap, fgPkg)
+                    }
                 } else {
                     activeShortSessionPkg = null
                     sessionScrollTicks = 0
                     removeReelsPill()
+                    removeFriction()
                 }
                 handler.postDelayed(this, 1000L)
                 return
             }
 
             removeReelsPill()
+            removeFriction()
             activeShortSessionPkg = null
             val blockedNow = fgPkg != null &&
                 fgPkg != packageName &&
@@ -176,6 +189,7 @@ class ContainmentService : Service() {
                 handler.removeCallbacks(pollRunnable)
                 removeShieldOverlay()
                 removeReelsPill()
+                removeFriction()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                 } else {
@@ -193,7 +207,8 @@ class ContainmentService : Service() {
             else -> {
                 val list = intent?.getStringArrayListExtra(EXTRA_BLOCKED_PKGS)
                 if (!list.isNullOrEmpty()) {
-                    activeBlockedPackages = list.toSet()
+                    // Music apps are never blocked, so the music deck keeps working during focus.
+                    activeBlockedPackages = list.toSet() - MusicDeck.MUSIC_APPS.keys
                 }
                 isLockActive = true
                 startForeground(NOTIF_ID, buildForegroundNotification())
@@ -204,13 +219,19 @@ class ContainmentService : Service() {
         }
     }
 
+    // Last app seen coming to the foreground. Kept between polls so the pill doesn't flicker
+    // when no new foreground event arrives for a while (the old 15 s window then guessed wrong).
+    private var lastFgPkg: String? = null
+    private var lastFgScanMs: Long = 0L
+
     private fun detectForegroundPackage(): String? {
         if (!hasUsageStatsPermission(this)) return null
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val end = System.currentTimeMillis()
-        val events = usm.queryEvents(end - 15_000L, end)
+        val start = if (lastFgScanMs == 0L) end - 60_000L else lastFgScanMs - 2_000L
+        lastFgScanMs = end
+        val events = usm.queryEvents(start, end)
         val ev = UsageEvents.Event()
-        var latestPkg: String? = null
         var latestTs = 0L
         while (events != null && events.hasNextEvent()) {
             events.getNextEvent(ev)
@@ -219,12 +240,14 @@ class ContainmentService : Service() {
                 ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
             if (isResume && ev.timeStamp >= latestTs && !ev.packageName.isNullOrBlank()) {
                 latestTs = ev.timeStamp
-                latestPkg = ev.packageName
+                lastFgPkg = ev.packageName
             }
         }
-        if (latestPkg != null) return latestPkg
-        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 10_000L, end)
-        return stats?.maxByOrNull { it.lastTimeUsed }?.packageName
+        if (lastFgPkg == null) {
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 60_000L, end)
+            lastFgPkg = stats?.maxByOrNull { it.lastTimeUsed }?.packageName
+        }
+        return lastFgPkg
     }
 
     private fun countRecentScrollEvents(targetPkg: String): Int {
@@ -256,7 +279,10 @@ class ContainmentService : Service() {
         }
     }
 
+    private var pillPkg: String = PKG_INSTAGRAM
+
     private fun showOrUpdateReelsPill(watched: Int, cap: Int, pkg: String) {
+        pillPkg = pkg
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
@@ -288,24 +314,18 @@ class ContainmentService : Service() {
             minWidth = 0
             setPadding(16, 4, 16, 4)
             setOnClickListener {
+                // Manual count (mainly for YouTube Shorts): same rules as the automatic counter
                 val prefs = PlushiePrefs(this@ContainmentService)
-                val cur = prefs.loadInitial()
-                val nextCount = cur.dailyReelsWatched + 1
-                val overCap = nextCount > cur.dailyReelsCap
-                prefs.save(
-                    cur.copy(
-                        dailyReelsWatched = nextCount,
-                        breachAlertActive = overCap || cur.breachAlertActive,
-                        breachActive = overCap || cur.breachActive
-                    )
-                )
-                if (overCap) {
+                val (next, crossed) = ReelsCounter.add(prefs.loadInitial(), pillPkg, 1)
+                prefs.save(next)
+                if (crossed) {
                     TaskAlarmScheduler.showBreachNotification(
                         this@ContainmentService,
-                        "Daily Reels/Shorts cap (${cur.dailyReelsCap}) exceeded!"
+                        "Daily Reels/Shorts cap (${next.dailyReelsCap}) exceeded!"
                     )
                 }
-                tv.text = "$appTag: $nextCount / $cap"
+                val tag = if (pillPkg == PKG_YOUTUBE) "Shorts" else "Reels"
+                tv.text = "$tag: ${next.dailyReelsWatched} / ${next.dailyReelsCap}"
             }
         }
         pill.addView(tv)
@@ -431,6 +451,117 @@ class ContainmentService : Service() {
         }
     }
 
+    // ---- Friction card: shown when a reels app opens after the daily cap is reached ----
+    private var frictionView: View? = null
+    private var frictionShownAt = 0L
+    private var frictionPassUntil = 0L
+    private val frictionSeconds = 10
+
+    private fun showOrUpdateFriction(watched: Int, cap: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) return
+        val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        windowManager = wm
+        val now = System.currentTimeMillis()
+        val existing = frictionView
+        if (existing != null) {
+            val left = (frictionSeconds - ((now - frictionShownAt) / 1000L).toInt()).coerceAtLeast(0)
+            existing.findViewById<TextView>(android.R.id.text2)?.text =
+                if (left > 0) "Breathe in… breathe out.  $left" else "Your call. The squad is proud either way."
+            existing.findViewById<Button>(android.R.id.button2)?.apply {
+                isEnabled = left == 0
+                alpha = if (left == 0) 1f else 0.4f
+            }
+            return
+        }
+        frictionShownAt = now
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(64, 64, 64, 64)
+            setBackgroundColor(0xF50B100E.toInt())
+            isClickable = true      // swallow touches so the reel underneath can't be used
+        }
+        val title = TextView(this).apply {
+            text = "Reel cap reached"
+            setTextColor(0xFFE5B54B.toInt())
+            textSize = 22f
+            gravity = Gravity.CENTER
+        }
+        val body = TextView(this).apply {
+            id = android.R.id.text1
+            text = "You've watched $watched of $cap reels today."
+            setTextColor(0xFFEAF3EE.toInt())
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, 16, 0, 8)
+        }
+        val breathe = TextView(this).apply {
+            id = android.R.id.text2
+            text = "Breathe in… breathe out.  $frictionSeconds"
+            setTextColor(0xFF9BB5A8.toInt())
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 32)
+        }
+        val back = Button(this).apply {
+            text = "Back to Save Room"
+            setOnClickListener {
+                giveFrictionBonusOncePerDay()
+                removeFriction()
+                exitBlockedAppToHome()
+                startActivity(Intent(this@ContainmentService, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                })
+            }
+        }
+        val anyway = Button(this).apply {
+            id = android.R.id.button2
+            text = "Open anyway (5 min)"
+            isEnabled = false
+            alpha = 0.4f
+            setOnClickListener {
+                frictionPassUntil = System.currentTimeMillis() + 5 * 60_000L
+                removeFriction()
+            }
+        }
+        box.addView(title); box.addView(body); box.addView(breathe); box.addView(back); box.addView(anyway)
+
+        @Suppress("DEPRECATION")
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        try {
+            wm.addView(box, params)
+            frictionView = box
+        } catch (_: Exception) {
+            frictionView = null
+        }
+    }
+
+    private fun removeFriction() {
+        val v = frictionView ?: return
+        try { windowManager?.removeView(v) } catch (_: Exception) {}
+        frictionView = null
+    }
+
+    /** Choosing the Save Room over reels gives the pet +3 bond, once a day. */
+    private fun giveFrictionBonusOncePerDay() {
+        val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
+        val fp = getSharedPreferences("save_room_friction", Context.MODE_PRIVATE)
+        if (fp.getString("bonus_day", "") == day) return
+        fp.edit().putString("bonus_day", day).apply()
+        val prefs = PlushiePrefs(this)
+        val cur = prefs.loadInitial()
+        prefs.save(cur.copy(axolotlAffection = (cur.axolotlAffection + 3).coerceAtMost(100)))
+    }
+
     private fun removeShieldOverlay() {
         val v = shieldView ?: return
         try {
@@ -478,6 +609,7 @@ class ContainmentService : Service() {
         handler.removeCallbacks(pollRunnable)
         removeShieldOverlay()
         removeReelsPill()
+        removeFriction()
         super.onDestroy()
     }
 

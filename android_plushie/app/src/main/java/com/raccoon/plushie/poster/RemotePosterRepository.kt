@@ -19,7 +19,10 @@ data class SaveRoomPoster(
     val badgeTag: String = "CREATOR DISPATCH · VERIFIED",
     val adminId: String = "",
     val minVersionCode: Int = 1,
-    val expiresAtEpochMs: Long = Long.MAX_VALUE
+    val expiresAtEpochMs: Long = Long.MAX_VALUE,
+    // Deep link: which AppSection the poster's button opens (e.g. "SANCTUARY"), and its label
+    val targetSection: String = "",
+    val ctaLabel: String = ""
 )
 
 @Immutable
@@ -31,6 +34,24 @@ data class FeedbackEntry(
 )
 
 object RemotePosterRepository {
+    /** Public feed repo: posters.json and version.json live here (see docs/POSTERS.md, docs/RELEASING.md). */
+    const val FEED_BASE = "https://raw.githubusercontent.com/narendaransg/save-room-feed/main"
+    private const val DEFAULT_FEED_URL = "$FEED_BASE/posters.json"
+    private const val RIDDLE_BADGE = "INTERCEPTED TRANSMISSION"
+    private const val SPOT_BADGE = "SPOTLIGHT · SAVE ROOM"
+    private val offlineSpotlights = listOf(
+        SaveRoomPoster("spot-pet", "Your pet misses you", "A quick pet and squeeze keeps the bond up. Rations refill fullness.", SPOT_BADGE, targetSection = "SANCTUARY", ctaLabel = "Visit your pet"),
+        SaveRoomPoster("spot-plan", "Plan the day in one minute", "Write today's three tasks in Attaché. The top three show on home.", SPOT_BADGE, targetSection = "TASKS", ctaLabel = "Open Tasks"),
+        SaveRoomPoster("spot-streak", "Look at that streak", "Every focus day lights up a square on the calendar.", SPOT_BADGE, targetSection = "CALENDAR", ctaLabel = "See calendar"),
+        SaveRoomPoster("spot-shop", "Supply drop in the shop", "Energy Rations and Scout Beacons are in stock.", SPOT_BADGE, targetSection = "MARKETPLACE", ctaLabel = "Visit the shop"),
+        SaveRoomPoster("spot-squad", "The squad wants to cheer", "Open the Motivation Corner and let them dance.", SPOT_BADGE, targetSection = "MOTIVATION", ctaLabel = "Squad cheer"),
+        SaveRoomPoster("spot-backup", "Keep your progress safe", "Save a backup file once a week, to your phone or Drive.", SPOT_BADGE, targetSection = "SETTINGS", ctaLabel = "Back up now"),
+        SaveRoomPoster("spot-loop", "One step up the loop", "Check what today's level asks for: focus, reels cap, outdoors.", SPOT_BADGE, targetSection = "LEVELS", ctaLabel = "Open 30-Lv Loop"),
+        SaveRoomPoster("spot-riddle-1", "Static on the radio…", "\"Three bring eyes in the sky, five a gift from above, seven the bird.\" Whoever sent this was counting something.", RIDDLE_BADGE),
+        SaveRoomPoster("spot-riddle-2", "A message scratched on the wall", "\"The number 115 hums in these walls. Say it at the door.\"", RIDDLE_BADGE),
+        SaveRoomPoster("spot-riddle-3", "Someone left a note", "\"Psst — hold your finger on the title up top. The Save Room keeps secrets.\"", RIDDLE_BADGE)
+    )
+
     private const val PREFS_NAME = "raccoon_poster_prefs"
     private const val KEY_ENDPOINT_URL = "remote_poster_https_url"
     private const val KEY_ADMIN_ID = "admin_creator_id"
@@ -67,6 +88,7 @@ object RemotePosterRepository {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_ENDPOINT_URL, "")
             .orEmpty()
+            .ifBlank { DEFAULT_FEED_URL }
     }
 
     fun getAdminId(context: Context): String {
@@ -119,7 +141,7 @@ object RemotePosterRepository {
     suspend fun fetchActivePoster(context: Context, appVersionCode: Int): SaveRoomPoster? = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val dismissed = prefs.getStringSet(KEY_DISMISSED_IDS, emptySet()).orEmpty()
-        val urlStr = prefs.getString(KEY_ENDPOINT_URL, "").orEmpty().trim()
+        val urlStr = getConfiguredUrl(context).trim()
         val expectedAdmin = getAdminId(context)
         val signingKey = getSigningKey(context)
         val now = System.currentTimeMillis()
@@ -156,7 +178,11 @@ object RemotePosterRepository {
         }
 
         if (candidates.isEmpty()) {
-            candidates = listOf(defaultPoster)
+            // Offline: rotate a built-in spotlight each day (id carries the date, so dismissing lasts one day)
+            val day = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
+            val dayKey = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date(now))
+            val spot = offlineSpotlights[day % offlineSpotlights.size]
+            candidates = listOf(spot.copy(posterId = "${spot.posterId}-$dayKey"), defaultPoster)
         }
 
         candidates.firstOrNull { p ->
@@ -271,7 +297,10 @@ object RemotePosterRepository {
             badgeTag = obj.optString("badge_tag", "ADMIN VERIFIED").take(64),
             adminId = adminId.ifBlank { expectedAdmin },
             minVersionCode = obj.optInt("min_version", 1),
-            expiresAtEpochMs = obj.optLong("expires_at", Long.MAX_VALUE)
+            expiresAtEpochMs = obj.optLong("expires_at", Long.MAX_VALUE),
+            targetSection = obj.optString("target_section", "").trim().take(32),
+            ctaLabel = obj.optString("cta_label", "").trim().take(28)
         )
     }
 }
+

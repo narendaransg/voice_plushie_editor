@@ -12,16 +12,34 @@ android {
         applicationId = "com.raccoon.plushie"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-save-room"
+        versionCode = 6
+        versionName = "1.1"
+    }
+
+    // Release signing. The key file lives outside the repo (~/.android-keys/saveroom.jks).
+    // Passwords are never stored: tools/release.sh asks for them and passes them for one build only.
+    val storePass = providers.gradleProperty("saveroomStorePassword").orNull
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                providers.gradleProperty("saveroomStoreFile").orNull
+                    ?: "${System.getProperty("user.home")}/.android-keys/saveroom.jks"
+            )
+            storePassword = storePass
+            keyAlias = providers.gradleProperty("saveroomKeyAlias").orNull ?: "saveroom"
+            keyPassword = providers.gradleProperty("saveroomKeyPassword").orNull ?: storePass
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true          // drops unused library code (~26 MB -> ~12 MB)
+            isShrinkResources = false       // MUST stay off: sprites are looked up by name at runtime
+            if (storePass != null) signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
+                "proguard-saveroom.pro"
             )
         }
     }
@@ -48,7 +66,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 }

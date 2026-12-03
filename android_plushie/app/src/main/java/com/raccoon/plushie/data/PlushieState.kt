@@ -251,17 +251,32 @@ fun defaultNineGardenPlots(): List<ForestPlot> =
     }
 
 data class PlushieState(
-    val operatorName: String = "Narendaran",
+    val operatorName: String = "",
     val doorUnlocked: Boolean = false,
     val firstTimeGuideDismissed: Boolean = false,
+    val focusMinutes: Int = 25,
+    // Stage C: easter eggs and new items
+    val blocksTodayKey: String = "",
+    val blocksToday: Int = 0,
+    val doubleXpArmed: Boolean = false,
+    val doubleXpDayKey: String = "",
+    val code115Claimed: Boolean = false,
+    val energyRations: Int = 0,
+    val scoutBeacons: Int = 0,
+    val reelsDayKey: String = "",
+    val instaReelsToday: Int = 0,
+    val ytShortsToday: Int = 0,
+    val calendarMonthKey: String = "",
+    val lastFocusDayKey: String = "",
+    val activeSessionMinutes: Int = 25,
     val latestUnlockTip: String = "",
     val focusPoints: Int = 220,
     val herbPoints: Int = 120,
     val sanctuaryLevel: Int = 1,
     val completedFocusSessions: Int = 0,
     val completedTasksCount: Int = 0,
-    val focusStreakDays: Int = 1,
-    val activeCalendarDays: Set<Int> = setOf(1),
+    val focusStreakDays: Int = 0,
+    val activeCalendarDays: Set<Int> = emptySet(),
     val levelFocusDone: Boolean = false,
     val levelOutdoorDone: Boolean = false,
     val stravaProofUri: String = "",
@@ -289,14 +304,14 @@ data class PlushieState(
     val firstAidSpraysCount: Int = 1,
     val inkRibbonsCount: Int = 2,
     val petStageOverride: Map<String, Int> = emptyMap(),
-    val dailyReelsWatched: Int = 4,
+    val dailyReelsWatched: Int = 0,
     val dailyReelsCap: Int = 15,
     val estimatedSessionReels: Int = 0,
     val scrollsPerReel: Int = 2,
     val linkedInstaHandle: String = "",
-    val reelsDaySeries: List<Int> = listOf(12, 9, 14, 7, 11, 6, 4),
-    val reelsMonthSeries: List<Int> = listOf(260, 210, 185, 140),
-    val reelsYearSeries: List<Int> = listOf(2400, 1650),
+    val reelsDaySeries: List<Int> = List(7) { 0 },      // last 7 days
+    val reelsMonthSeries: List<Int> = List(4) { 0 },    // last 4 weeks
+    val reelsYearSeries: List<Int> = listOf(0),         // last 12 months
     val breachAlertActive: Boolean = false,
     val breachActive: Boolean = false,
     val isTimerRunning: Boolean = false,
@@ -414,7 +429,6 @@ object PlushieStorage {
             if (calArr != null) {
                 for (i in 0 until calArr.length()) calDays.add(calArr.optInt(i, 1).coerceIn(1, 31))
             }
-            if (calDays.isEmpty()) calDays.add(1)
 
             val reClaimsObj = obj.optJSONObject("reVaultClaimsInCycle") ?: JSONObject()
             val reClaims = mutableMapOf<String, Int>()
@@ -494,21 +508,35 @@ object PlushieStorage {
             val selSpStr = obj.optString("selectedForestSpecies", TreeSpecies.BIRCH.name)
             val selSp = TreeSpecies.entries.firstOrNull { it.name == selSpStr } ?: TreeSpecies.BIRCH
 
-            val reelsWatched = obj.optInt("dailyReelsWatched", 4).coerceAtLeast(0)
-            val daySeries = jsonArrayToIntList(obj.optJSONArray("reelsDaySeries"), listOf(12, 9, 14, 7, 11, 6, reelsWatched)).toMutableList()
+            val reelsWatched = obj.optInt("dailyReelsWatched", 0).coerceAtLeast(0)
+            val daySeries = jsonArrayToIntList(obj.optJSONArray("reelsDaySeries"), List(6) { 0 } + reelsWatched).toMutableList()
             if (daySeries.isNotEmpty()) daySeries[daySeries.lastIndex] = reelsWatched
 
             PlushieState(
-                operatorName = obj.optString("operatorName", "Narendaran"),
+                operatorName = obj.optString("operatorName", ""),
                 doorUnlocked = obj.optBoolean("doorUnlocked", false),
                 firstTimeGuideDismissed = obj.optBoolean("firstTimeGuideDismissed", false),
+                focusMinutes = obj.optInt("focusMinutes", 25).coerceIn(5, 180),
+                blocksTodayKey = obj.optString("blocksTodayKey", ""),
+                blocksToday = obj.optInt("blocksToday", 0).coerceAtLeast(0),
+                doubleXpArmed = obj.optBoolean("doubleXpArmed", false),
+                doubleXpDayKey = obj.optString("doubleXpDayKey", ""),
+                code115Claimed = obj.optBoolean("code115Claimed", false),
+                energyRations = obj.optInt("energyRations", 0).coerceAtLeast(0),
+                scoutBeacons = obj.optInt("scoutBeacons", 0).coerceAtLeast(0),
+                reelsDayKey = obj.optString("reelsDayKey", ""),
+                instaReelsToday = obj.optInt("instaReelsToday", 0).coerceAtLeast(0),
+                ytShortsToday = obj.optInt("ytShortsToday", 0).coerceAtLeast(0),
+                calendarMonthKey = obj.optString("calendarMonthKey", ""),
+                lastFocusDayKey = obj.optString("lastFocusDayKey", ""),
+                activeSessionMinutes = obj.optInt("activeSessionMinutes", 25).coerceIn(1, 180),
                 latestUnlockTip = obj.optString("latestUnlockTip", ""),
                 focusPoints = obj.optInt("focusPoints", 220).coerceAtLeast(0),
                 herbPoints = obj.optInt("herbPoints", 120).coerceAtLeast(0),
                 sanctuaryLevel = obj.optInt("sanctuaryLevel", 1).coerceAtLeast(1),
                 completedFocusSessions = obj.optInt("completedFocusSessions", 0).coerceAtLeast(0),
                 completedTasksCount = obj.optInt("completedTasksCount", 0).coerceAtLeast(0),
-                focusStreakDays = obj.optInt("focusStreakDays", 1).coerceAtLeast(1),
+                focusStreakDays = obj.optInt("focusStreakDays", 0).coerceAtLeast(0),
                 activeCalendarDays = calDays,
                 levelFocusDone = obj.optBoolean("levelFocusDone", false),
                 levelOutdoorDone = obj.optBoolean("levelOutdoorDone", false),
@@ -538,8 +566,8 @@ object PlushieStorage {
                 scrollsPerReel = obj.optInt("scrollsPerReel", 2).coerceIn(1, 10),
                 linkedInstaHandle = obj.optString("linkedInstaHandle", ""),
                 reelsDaySeries = daySeries,
-                reelsMonthSeries = jsonArrayToIntList(obj.optJSONArray("reelsMonthSeries"), listOf(260, 210, 185, 140)),
-                reelsYearSeries = jsonArrayToIntList(obj.optJSONArray("reelsYearSeries"), listOf(2400, 1650)),
+                reelsMonthSeries = jsonArrayToIntList(obj.optJSONArray("reelsMonthSeries"), List(4) { 0 }),
+                reelsYearSeries = jsonArrayToIntList(obj.optJSONArray("reelsYearSeries"), listOf(0)),
                 breachAlertActive = obj.optBoolean("breachAlertActive", false),
                 breachActive = obj.optBoolean("breachActive", false),
                 isTimerRunning = obj.optBoolean("isTimerRunning", false),
@@ -584,6 +612,20 @@ object PlushieStorage {
             put("operatorName", state.operatorName)
             put("doorUnlocked", state.doorUnlocked)
             put("firstTimeGuideDismissed", state.firstTimeGuideDismissed)
+            put("focusMinutes", state.focusMinutes)
+            put("blocksTodayKey", state.blocksTodayKey)
+            put("blocksToday", state.blocksToday)
+            put("doubleXpArmed", state.doubleXpArmed)
+            put("doubleXpDayKey", state.doubleXpDayKey)
+            put("code115Claimed", state.code115Claimed)
+            put("energyRations", state.energyRations)
+            put("scoutBeacons", state.scoutBeacons)
+            put("reelsDayKey", state.reelsDayKey)
+            put("instaReelsToday", state.instaReelsToday)
+            put("ytShortsToday", state.ytShortsToday)
+            put("calendarMonthKey", state.calendarMonthKey)
+            put("lastFocusDayKey", state.lastFocusDayKey)
+            put("activeSessionMinutes", state.activeSessionMinutes)
             put("latestUnlockTip", state.latestUnlockTip)
             put("focusPoints", state.focusPoints.coerceAtLeast(0))
             put("herbPoints", state.herbPoints.coerceAtLeast(0))

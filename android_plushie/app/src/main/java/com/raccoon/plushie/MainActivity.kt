@@ -42,7 +42,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.raccoon.plushie.nav.DeepLinks
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -92,6 +105,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -99,6 +113,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
+import com.raccoon.plushie.alarm.TimePickers
+import com.raccoon.plushie.data.SaveRoomBackup
+import com.raccoon.plushie.music.MusicDeck
+import com.raccoon.plushie.music.NowPlaying
+import com.raccoon.plushie.reels.ReelsCounter
+import com.raccoon.plushie.data.EasterEggClues
+import com.raccoon.plushie.update.AppUpdate
+import com.raccoon.plushie.update.UpdateChecker
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.raccoon.plushie.audio.SaveRoomSoundEffects
 import com.raccoon.plushie.care.AxolotlCareService
 import com.raccoon.plushie.data.Biome
@@ -133,11 +157,12 @@ import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
 
-// TEMP_TEST_FEATURE: Set ENABLE_QA_LAB = false and strip QA lab blocks once testing completes
-private const val ENABLE_QA_LAB = true
 
 private enum class AppSection(val title: String) {
     HOME("Save Room"),
+    TASKS("Tasks"),
+    CALENDAR("Calendar"),
+    CHALLENGES("Challenges"),
     SANCTUARY("Pet & Forest"),
     MARKETPLACE("Marketplace"),
     RE_VAULT("RE Rewards"),
@@ -145,9 +170,38 @@ private enum class AppSection(val title: String) {
     LEVELS("30-Lv Loop"),
     REELS_FRIENDS("Reels & Stats"),
     HISTORY("History"),
-    SETTINGS("Settings & Perms"),
-    LAB("QA Test Lab")
+    SETTINGS("Settings & Perms")
 }
+
+/** Short labels for the sub-tab pills inside a bottom tab. */
+private val AppSection.shortLabel: String
+    get() = when (this) {
+        AppSection.HOME -> "Save Room"
+        AppSection.TASKS -> "Tasks"
+        AppSection.CALENDAR -> "Calendar"
+        AppSection.CHALLENGES -> "Challenges"
+        AppSection.SANCTUARY -> "Pets & Garden"
+        AppSection.RE_VAULT -> "Vault"
+        AppSection.MARKETPLACE -> "Shop"
+        AppSection.LEVELS -> "30-Lv Loop"
+        AppSection.HISTORY -> "History"
+        AppSection.MOTIVATION -> "Motivation"
+        AppSection.REELS_FRIENDS -> "Stats"
+        AppSection.SETTINGS -> "Settings"
+    }
+
+/** Four bottom tabs, one job each. Every existing screen keeps working underneath. */
+private enum class MainTab(val label: String, val icon: ImageVector, val sections: List<AppSection>) {
+    SAVE_ROOM("Save Room", Icons.Default.Home, listOf(AppSection.HOME)),
+    SANCTUARY("Sanctuary", Icons.Default.Favorite, listOf(AppSection.SANCTUARY, AppSection.RE_VAULT, AppSection.MARKETPLACE)),
+    ATTACHE("Attaché", Icons.Default.DateRange, listOf(AppSection.TASKS, AppSection.CALENDAR, AppSection.CHALLENGES)),
+    COMMS("Comms", Icons.Default.Notifications, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.LEVELS, AppSection.HISTORY, AppSection.SETTINGS));
+
+    fun visibleSections(): List<AppSection> = sections
+}
+
+private fun tabOf(section: AppSection): MainTab =
+    MainTab.entries.first { section in it.sections }
 
 private val SaveRoomDarkScheme = darkColorScheme(
     primary = Color(0xFF39D98A),
@@ -164,13 +218,47 @@ private val SaveRoomDarkScheme = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    // Section name (and optional feature) asked for by a notification or poster
+    private val deepLinkTarget = mutableStateOf<Pair<String, String?>?>(null)
+    // Gate pass: ask for the passcode again when returning after more than 60 s away
+    private val lockRequests = mutableIntStateOf(0)
+    private var stoppedAtMs = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readDeepLink(intent)
         setContent {
             MaterialTheme(colorScheme = SaveRoomDarkScheme) {
-                SaveRoomApp()
+                SaveRoomApp(
+                    deepLink = deepLinkTarget.value,
+                    onDeepLinkHandled = { deepLinkTarget.value = null },
+                    lockRequests = lockRequests.intValue
+                )
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        stoppedAtMs = System.currentTimeMillis()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (stoppedAtMs != 0L && System.currentTimeMillis() - stoppedAtMs > 60_000L) {
+            lockRequests.intValue += 1
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        readDeepLink(intent)
+    }
+
+    private fun readDeepLink(intent: Intent?) {
+        val target = intent?.getStringExtra(DeepLinks.EXTRA_TARGET_SECTION) ?: return
+        deepLinkTarget.value = target to intent.getStringExtra(DeepLinks.EXTRA_HIGHLIGHT_FEATURE)
     }
 }
 
@@ -207,6 +295,10 @@ private fun todayDayOfMonth(): Int =
 private fun drawableIdOrZero(context: Context, name: String): Int =
     context.resources.getIdentifier(name, "drawable", context.packageName)
 
+/** Evo frames from [code] down to 01, so a pet missing a late frame shows its nearest older one, not the baby. */
+private fun evoFallback(prefix: String, code: Int): List<String> =
+    (code.coerceAtMost(9) downTo 1).map { "${prefix}_evo_${it.toString().padStart(2, '0')}" }
+
 @Composable
 private fun PetSpriteFrame(
     petPrefix: String,
@@ -230,31 +322,24 @@ private fun PetSpriteFrame(
         } else if (cheering) {
             val shortName = petPrefix.substringAfterLast("_")
             val cheerFrame = ((animTick % 3) + 1).toString().padStart(2, '0')
-            val evoCode = (((safeStage - 1) * 3) + 2).coerceIn(1, 9).toString().padStart(2, '0')
+            val evoCode = (((safeStage - 1) * 3) + 2).coerceIn(1, 9)
             listOf(
                 "sheet_${shortName}_cheer_${cheerFrame}",
-                "sheet_axolotl_cheer_${cheerFrame}",
-                "${petPrefix}_evo_${evoCode}",
-                "${petPrefix}_evo_01"
-            )
+                "sheet_axolotl_cheer_${cheerFrame}"
+            ) + evoFallback(petPrefix, evoCode)
         } else {
             val ageSliceStart = ((safeStage - 1) * 2) + 1
             val frameCode = (ageSliceStart + (animTick % 2)).toString().padStart(2, '0')
-            val evoCode = (((safeStage - 1) * 3) + (if (moodHappy) 2 else 1)).coerceIn(1, 9).toString().padStart(2, '0')
+            val evoCode = (((safeStage - 1) * 3) + (if (moodHappy) 2 else 1)).coerceIn(1, 9)
 
             if (roaming) {
                 listOf(
                     "${petPrefix}_swim_${frameCode}",
-                    "${petPrefix}_move_${frameCode}",
-                    "${petPrefix}_evo_${evoCode}",
-                    "${petPrefix}_evo_01"
-                )
+                    "${petPrefix}_move_${frameCode}"
+                ) + evoFallback(petPrefix, evoCode)
             } else {
-                listOf(
-                    "${petPrefix}_evo_${evoCode}",
-                    "${petPrefix}_move_${frameCode}",
-                    "${petPrefix}_evo_01"
-                )
+                listOf("${petPrefix}_evo_${evoCode.toString().padStart(2, '0')}", "${petPrefix}_move_${frameCode}") +
+                    evoFallback(petPrefix, evoCode - 1)
             }
         }
     }
@@ -448,21 +533,47 @@ private fun TopResourceStrip(state: PlushieState) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SaveRoomApp() {
+fun SaveRoomApp(
+    deepLink: Pair<String, String?>? = null,
+    onDeepLinkHandled: () -> Unit = {},
+    lockRequests: Int = 0
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val soundEffects = remember { SaveRoomSoundEffects(context) }
 
-    var state by remember { mutableStateOf(PlushieStorage.load(context)) }
-    val visibleSections = remember {
-        if (ENABLE_QA_LAB) AppSection.entries else AppSection.entries.filterNot { it == AppSection.LAB }
-    }
+    var state by remember { mutableStateOf(ReelsCounter.rollover(PlushieStorage.load(context))) }
+    var reelsWatcherOn by remember { mutableStateOf(ReelsCounter.watcherEnabled(context)) }
     var section by remember { mutableStateOf(AppSection.HOME) }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    // Deep links: jump straight to the section a notification or poster asked for
+    LaunchedEffect(deepLink) {
+        val target = deepLink ?: return@LaunchedEffect
+        AppSection.entries.firstOrNull { it.name == target.first }
+            ?.let { section = it }
+        when (target.second) {
+            "cure" -> snackbarHostState.showSnackbar("Use a Green Herb on the breach banner to cure it.")
+            "tasks" -> snackbarHostState.showSnackbar("Your task alarm — here's your list.")
+            "pet" -> snackbarHostState.showSnackbar("Your pet is waiting in Pets & Garden.")
+            "box" -> snackbarHostState.showSnackbar("Your Mystery Box is just below the timer.")
+            "streak" -> snackbarHostState.showSnackbar("Pick 15 minutes and start — that keeps the streak.")
+            "garden" -> snackbarHostState.showSnackbar("Switch to 3x3 Garden to sell the full harvest.")
+            else -> {}
+        }
+        onDeepLinkHandled()
+    }
 
     var timerRunning by remember { mutableStateOf(false) }
     var remainingSeconds by remember { mutableIntStateOf(25 * 60) }
+    // Length the current block started from, so the reward matches what she chose.
+    var sessionMinutes by remember { mutableIntStateOf(25) }
+    LaunchedEffect(state.focusMinutes) {
+        if (!timerRunning) {
+            sessionMinutes = state.focusMinutes
+            remainingSeconds = state.focusMinutes * 60
+        }
+    }
     var animTick by remember { mutableIntStateOf(0) }
     var newTaskTitle by remember { mutableStateOf("") }
     var passcodeDraft by remember { mutableStateOf("") }
@@ -510,6 +621,31 @@ fun SaveRoomApp() {
         }
     }
 
+    val backupExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            SaveRoomBackup.export(context, uri, state)
+                .onSuccess {
+                    updateState { it.copy(lastBackupAtMs = System.currentTimeMillis()) }
+                    scope.launch { snackbarHostState.showSnackbar("Backup saved. Keep that file safe.") }
+                }
+                .onFailure { e -> scope.launch { snackbarHostState.showSnackbar("Backup failed: ${e.message}") } }
+        }
+    }
+    val backupRestorer = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            SaveRoomBackup.restore(context, uri)
+                .onSuccess { loaded ->
+                    updateState { loaded }
+                    scope.launch { snackbarHostState.showSnackbar("Progress restored from backup.") }
+                }
+                .onFailure { e -> scope.launch { snackbarHostState.showSnackbar("Restore failed: ${e.message}") } }
+        }
+    }
+
     val stravaPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -533,18 +669,29 @@ fun SaveRoomApp() {
                 .filter { it.isNotEmpty() }
                 .distinct()
         )
-        updateState { it.copy(isTimerRunning = startFocus, timerModeBreak = false) }
+        val now = System.currentTimeMillis()
+        updateState {
+            it.copy(
+                isTimerRunning = startFocus,
+                timerModeBreak = false,
+                targetEndTimeMs = if (startFocus) now + remainingSeconds * 1000L else 0L,
+                activeSessionMinutes = sessionMinutes
+            )
+        }
         if (startFocus && !hasUsageAccess(context)) {
             context.startActivity(
                 Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
             return
         }
+        // When a block ends the service keeps running in watch mode (reels pill and friction card)
+        // if the needed permissions are there; otherwise it stops.
+        val keepWatching = !startFocus && hasUsageAccess(context) && Settings.canDrawOverlays(context)
         val intent = Intent(context, ContainmentService::class.java).apply {
-            action = if (startFocus) ContainmentService.ACTION_START_LOCK else ContainmentService.ACTION_STOP_LOCK
-            if (startFocus) putStringArrayListExtra(ContainmentService.EXTRA_BLOCKED_PKGS, targets)
+            action = if (startFocus || keepWatching) ContainmentService.ACTION_START_LOCK else ContainmentService.ACTION_STOP_LOCK
+            if (startFocus || keepWatching) putStringArrayListExtra(ContainmentService.EXTRA_BLOCKED_PKGS, targets)
         }
-        context.startService(intent)
+        runCatching { context.startService(intent) }
     }
 
     LaunchedEffect(Unit) {
@@ -696,8 +843,10 @@ fun SaveRoomApp() {
         )
     }
 
+    var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     LaunchedEffect(Unit) {
-        activePoster = RemotePosterRepository.fetchActivePoster(context, 1)
+        activePoster = RemotePosterRepository.fetchActivePoster(context, UpdateChecker.installedVersionCode(context).toInt())
+        appUpdate = UpdateChecker.check(context)
     }
 
     LaunchedEffect(squeezeScale) {
@@ -714,15 +863,11 @@ fun SaveRoomApp() {
                 Lifecycle.Event.ON_RESUME -> {
                     overlayGranted = Settings.canDrawOverlays(context)
                     usageGranted = hasUsageAccess(context)
-                    val refreshed = PlushieStorage.load(context)
-                    if (
-                        refreshed.breachAlertActive != state.breachAlertActive ||
-                        refreshed.breachActive != state.breachActive ||
-                        refreshed.dailyReelsWatched != state.dailyReelsWatched ||
-                        refreshed.axolotlHunger != state.axolotlHunger
-                    ) {
-                        state = refreshed
-                    }
+                    reelsWatcherOn = ReelsCounter.watcherEnabled(context)
+                    // Saved data is the source of truth: services (reel counter, Leon overlay,
+                    // pet care, focus shield) may have changed it while the app was away.
+                    val refreshed = ReelsCounter.rollover(PlushieStorage.load(context))
+                    if (refreshed != state) state = refreshed
                     sensorRig.start()
                 }
                 Lifecycle.Event.ON_PAUSE -> sensorRig.stop()
@@ -740,6 +885,21 @@ fun SaveRoomApp() {
         onDispose { soundEffects.release() }
     }
 
+    DisposableEffect(Unit) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                val refreshed = PlushieStorage.load(context)
+                if (refreshed != state) state = refreshed
+            }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction(LeonOverlayService.ACTION_OVERLAY_STATE_CHANGED)
+            addAction(AxolotlCareService.ACTION_CARE_UPDATED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+    }
+
     fun setOverlayOptIn(enabled: Boolean) {
         if (enabled && !Settings.canDrawOverlays(context)) {
             updateState { it.copy(overlayEnabled = false) }
@@ -754,16 +914,28 @@ fun SaveRoomApp() {
         if (enabled) context.startService(intent) else context.stopService(intent)
     }
 
-    fun completeFocusSession(minutes: Int) {
+    fun completeFocusSession(minutes: Int, countsForStreak: Boolean = true) {
         val habBonus = if (state.activeHabitatFor(state.activeBiome).affinityBuffText.contains("FP")) 5 else 0
         val propBonus = (if ("hourglass" in state.attachedPropIds) 10 else 0) +
             (if ("ribbon" in state.attachedPropIds) 15 else 0) +
             (state.prestigeCycle * 25)
-        val earned = (minutes * 2) + habBonus + propBonus
+        val baseEarned = (minutes * 2) + habBonus + propBonus
+        val doubleXp = state.doubleXpArmed
+        val earned = if (doubleXp) baseEarned * 2 else baseEarned
         val now = System.currentTimeMillis()
+        val today = todayKey()
+        val streakCount = if (!countsForStreak) state.blocksToday
+            else if (state.blocksTodayKey == today) state.blocksToday + 1 else 1
+        // Focus killstreaks: fire once each at exactly 3, 5 and 7 blocks in a day
+        val streakMsg: String? = if (!countsForStreak) null else when (streakCount) {
+            3 -> "UAV ONLINE — 3 blocks today. The perimeter is clear."
+            5 -> "CARE PACKAGE INBOUND — 5 blocks! +1 70% Bitter Save & +2 Herbs."
+            7 -> "CHOPPER GUNNER — 7 blocks today! +150 FP."
+            else -> null
+        }
         val record = CompletedEventRecord(
             id = "ev-$now",
-            label = "Focus Block (${minutes}m)",
+            label = "Focus Block (${minutes}m)" + if (doubleXp) " • 2× XP" else "",
             fpEarned = earned,
             timestampLabel = nowTimeLabel()
         )
@@ -774,10 +946,18 @@ fun SaveRoomApp() {
                     p.copy(sessionsCompleted = p.sessionsCompleted + 1, stageOverride = null)
                 } else p
             }
-            s.copy(
-                focusPoints = (s.focusPoints + earned).coerceAtLeast(0),
+            val chocs = if (streakCount == 5 && countsForStreak)
+                s.darkChocInventory.toMutableMap().apply { put("choc_70", (get("choc_70") ?: 0) + 1) }
+            else s.darkChocInventory
+            ReelsCounter.recordFocusDay(s, todayDayOfMonth()).copy(
+                focusPoints = (s.focusPoints + earned + if (streakCount == 7 && countsForStreak) 150 else 0).coerceAtLeast(0),
+                greenHerbsCount = s.greenHerbsCount + if (streakCount == 5 && countsForStreak) 2 else 0,
+                darkChocInventory = chocs,
+                blocksTodayKey = if (countsForStreak) today else s.blocksTodayKey,
+                blocksToday = streakCount,
+                doubleXpArmed = false,
+                latestUnlockTip = streakMsg ?: s.latestUnlockTip,
                 completedFocusSessions = s.completedFocusSessions + 1,
-                activeCalendarDays = s.activeCalendarDays + todayDayOfMonth(),
                 lastSessionTickMs = now,
                 levelFocusDone = true,
                 gardenPlots9 = nextGrid,
@@ -785,19 +965,67 @@ fun SaveRoomApp() {
             )
         }
         triggerInkRibbonLedger()
-        scope.launch { snackbarHostState.showSnackbar("Session logged: +$earned FP") }
+        if (streakMsg != null) soundEffects.playLevelUp()
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                streakMsg ?: if (doubleXp) "DOUBLE XP! Session logged: +$earned FP" else "Session logged: +$earned FP"
+            )
+        }
+    }
+
+    // Easter egg: tap the FP counter 7 times to arm Double XP for the next block (once a day)
+    var fpTaps by remember { mutableIntStateOf(0) }
+    var lastFpTapMs by remember { mutableStateOf(0L) }
+    fun onFpCounterTap() {
+        val now = System.currentTimeMillis()
+        fpTaps = if (now - lastFpTapMs > 2_000L) 1 else fpTaps + 1
+        lastFpTapMs = now
+        if (fpTaps >= 7) {
+            fpTaps = 0
+            val today = todayKey()
+            when {
+                state.doubleXpArmed -> scope.launch { snackbarHostState.showSnackbar("Double XP is already armed for your next block.") }
+                state.doubleXpDayKey == today -> scope.launch { snackbarHostState.showSnackbar("Double XP token already used today. Back tomorrow, operator.") }
+                else -> {
+                    soundEffects.playRareChoc()
+                    updateState { it.copy(doubleXpArmed = true, doubleXpDayKey = today) }
+                    scope.launch { snackbarHostState.showSnackbar("DOUBLE XP ACTIVE — your next focus block earns 2× FP.") }
+                }
+            }
+        }
+    }
+
+    // If Android closed the app during a block, pick the block back up (or finish it if time ran out)
+    LaunchedEffect(Unit) {
+        if (state.isTimerRunning && state.targetEndTimeMs > 0L && !timerRunning) {
+            sessionMinutes = state.activeSessionMinutes
+            val left = ((state.targetEndTimeMs - System.currentTimeMillis()) / 1000L).toInt()
+            if (left > 0) {
+                remainingSeconds = left
+                timerRunning = true
+            } else {
+                remainingSeconds = state.focusMinutes * 60
+                syncContainmentLock(false)
+                completeFocusSession(sessionMinutes)
+                sessionMinutes = state.focusMinutes
+            }
+        }
     }
 
     LaunchedEffect(timerRunning) {
         while (timerRunning) {
             delay(1000L)
-            if (remainingSeconds > 1) {
-                remainingSeconds -= 1
+            val end = state.targetEndTimeMs
+            val left = if (end > 0L) ((end - System.currentTimeMillis() + 999L) / 1000L).toInt() else remainingSeconds - 1
+            if (left > 0) {
+                remainingSeconds = left
             } else {
                 timerRunning = false
-                remainingSeconds = 25 * 60
+                val done = sessionMinutes
+                sessionMinutes = state.focusMinutes
+                remainingSeconds = state.focusMinutes * 60
                 syncContainmentLock(false)
-                completeFocusSession(25)
+                completeFocusSession(done)
             }
         }
     }
@@ -809,6 +1037,14 @@ fun SaveRoomApp() {
         }
     }
 
+    // Fresh start of the app, or back after more than 60 s away: show the gate pass again
+    LaunchedEffect(lockRequests) {
+        if (state.doorUnlocked) {
+            passcodeDraft = ""
+            updateState { it.copy(doorUnlocked = false) }
+        }
+    }
+
     if (!state.doorUnlocked) {
         EntryGateScreen(
             operatorName = state.operatorName,
@@ -816,8 +1052,12 @@ fun SaveRoomApp() {
             onNameChange = { name -> updateState { it.copy(operatorName = name) } },
             onPasscodeChange = { code -> passcodeDraft = code },
             onEnter = {
+                val code115 = passcodeDraft.trim() == "115" && !state.code115Claimed
                 updateState {
                     it.copy(
+                        code115Claimed = it.code115Claimed || code115,
+                        focusPoints = it.focusPoints + if (code115) 115 else 0,
+                        latestUnlockTip = if (code115) "Element 115 detected in the Save Room walls… the plushies hum. +115 FP" else it.latestUnlockTip,
                         doorUnlocked = true,
                         overlayEnabled = false,
                         activeCalendarDays = it.activeCalendarDays + todayDayOfMonth(),
@@ -832,63 +1072,44 @@ fun SaveRoomApp() {
         return
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = Color(0xFF121B17)) {
-                Text("SAVE ROOM PLUSHIE", color = Color(0xFF39D98A), fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp), maxLines = 1, softWrap = false)
-                Text(
-                    text = "${state.operatorName.ifBlank { "Operator" }} • ${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} • ${state.focusPoints} FP",
-                    color = Color(0xFFB5C7BE),
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    maxLines = 1,
-                    softWrap = false
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-                visibleSections.forEach { dest ->
-                    val selected = dest == section
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(if (selected) Color(0xFF1F3329) else Color.Transparent)
-                            .clickable {
-                                soundEffects.playUiTap()
-                                section = dest
-                                scope.launch { drawerState.close() }
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = dest.title,
-                            color = if (selected) Color(0xFF39D98A) else Color(0xFFEAF3EE),
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-    ) {
+    run {
         Scaffold(
             containerColor = if (lowLightNightOps) Color(0xFF070B09) else Color(0xFF0B100E),
             snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                NavigationBar(containerColor = Color(0xFF101814)) {
+                    val current = tabOf(section)
+                    MainTab.entries.forEach { tab ->
+                        NavigationBarItem(
+                            selected = tab == current,
+                            onClick = {
+                                soundEffects.playUiTap()
+                                if (tab != current) section = tab.visibleSections().first()
+                            },
+                            icon = { Icon(tab.icon, contentDescription = null) },
+                            label = { Text(tab.label, maxLines = 1, softWrap = false, fontSize = 12.sp) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color(0xFF34D399),
+                                selectedTextColor = Color(0xFF34D399),
+                                indicatorColor = Color(0xFF1E4D38),
+                                unselectedIconColor = Color(0xFF9CB3A8),
+                                unselectedTextColor = Color(0xFF9CB3A8)
+                            )
+                        )
+                    }
+                }
+            },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF111915)),
-                    navigationIcon = {
-                        IconButton(onClick = {
-                            soundEffects.playUiTap()
-                            scope.launch { drawerState.open() }
-                        }) {
-                            Icon(Icons.Default.Menu, contentDescription = "Menu", tint = Color(0xFFEAF3EE))
-                        }
-                    },
                     title = {
                         Text(
-                            text = "${section.title} • ${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)}",
+                            text = tabOf(section).label,
+                            modifier = Modifier.pointerInput(Unit) {
+                                detectTapGestures(onLongPress = {
+                                    scope.launch { snackbarHostState.showSnackbar(EasterEggClues.random()) }
+                                })
+                            },
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFFEAF3EE),
@@ -898,10 +1119,15 @@ fun SaveRoomApp() {
                     },
                     actions = {
                         Text(
-                            text = "${state.focusPoints} FP",
+                            text = "${state.focusPoints} FP" + if (state.doubleXpArmed) " ×2" else "",
                             color = Color(0xFFE5B54B),
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(end = 14.dp),
+                            modifier = Modifier
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null
+                                ) { onFpCounterTap() }
+                                .padding(end = 14.dp),
                             maxLines = 1,
                             softWrap = false
                         )
@@ -916,11 +1142,61 @@ fun SaveRoomApp() {
             ) {
                 TopResourceStrip(state = state)
 
+                val subSections = tabOf(section).visibleSections()
+                if (subSections.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        subSections.forEach { sub ->
+                            val on = sub == section
+                            Box(
+                                modifier = Modifier
+                                    .background(if (on) Color(0xFF1E4D38) else Color(0xFF151E19), RoundedCornerShape(12.dp))
+                                    .border(1.dp, if (on) Color(0xFF34D399) else Color(0xFF23332B), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        soundEffects.playUiTap()
+                                        section = sub
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    sub.shortLabel,
+                                    color = if (on) Color(0xFFECFDF5) else Color(0xFF9CB3A8),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Box(modifier = Modifier.fillMaxSize().weight(1f)) {
                     when (section) {
-                        AppSection.HOME -> MinimalHomeScreen(
+                        AppSection.HOME, AppSection.TASKS, AppSection.CALENDAR, AppSection.CHALLENGES -> MinimalHomeScreen(
+                            mode = homeModeOf(section),
                             state = state,
                             activePoster = activePoster,
+                            onPosterCta = { name ->
+                                AppSection.entries.firstOrNull { it.name == name }
+                                    ?.let { section = it }
+                            },
+                            onOpenTasks = { section = AppSection.TASKS },
+                            onDismissPoster = { p ->
+                                RemotePosterRepository.dismissPoster(context, p.posterId)
+                                activePoster = null
+                                scope.launch {
+                                    activePoster = RemotePosterRepository.fetchActivePoster(
+                                        context, UpdateChecker.installedVersionCode(context).toInt()
+                                    )
+                                }
+                            },
+                            appUpdate = appUpdate,
                             sensorStatus = sensorStatus,
                             lowLightNightOps = lowLightNightOps,
                             remainingSeconds = remainingSeconds,
@@ -1001,9 +1277,19 @@ fun SaveRoomApp() {
                             },
                             onCompleteNow = {
                                 timerRunning = false
-                                remainingSeconds = 25 * 60
+                                val done = sessionMinutes
+                                val elapsedSec = (done * 60 - remainingSeconds).coerceAtLeast(0)
+                                sessionMinutes = state.focusMinutes
+                                remainingSeconds = state.focusMinutes * 60
                                 syncContainmentLock(false)
-                                completeFocusSession(25)
+                                if (elapsedSec < done * 60 / 4) {
+                                    // Ended in the first quarter: only the minutes actually done count, no killstreak
+                                    val doneMin = elapsedSec / 60
+                                    if (doneMin > 0) completeFocusSession(doneMin, countsForStreak = false)
+                                    scope.launch { snackbarHostState.showSnackbar("Mission failed. We'll get 'em next time.") }
+                                } else {
+                                    completeFocusSession(done)
+                                }
                             },
                             onCureBreach = { useSpray -> cureBreachWithSupply(useSpray) },
                             onOpenSanctuary = {
@@ -1067,15 +1353,37 @@ fun SaveRoomApp() {
                                 }
                             },
                             onScheduleAlarm = { item ->
-                                TaskAlarmScheduler.openSystemAlarmSet(context, item.title, System.currentTimeMillis() + 3_600_000L)
+                                TimePickers.pickTime(context) { atMs ->
+                                    TaskAlarmScheduler.openSystemAlarmSet(context, item.title, atMs)
+                                }
                             },
                             onScheduleCalendar = { item ->
-                                TaskAlarmScheduler.openCalendarInsert(
-                                    context,
-                                    item.title,
-                                    System.currentTimeMillis() + 3_600_000L,
-                                    state.linkedGmail.ifBlank { null }
-                                )
+                                TimePickers.pickDateTime(context) { atMs ->
+                                    TaskAlarmScheduler.openCalendarInsert(
+                                        context,
+                                        item.title,
+                                        atMs,
+                                        state.linkedGmail.ifBlank { null }
+                                    )
+                                }
+                            },
+                            onUseBeacon = {
+                                if (state.scoutBeacons > 0) {
+                                    soundEffects.playHerbChime()
+                                    TaskAlarmScheduler.cancelBreachNotification(context)
+                                    updateState { s ->
+                                        s.copy(
+                                            scoutBeacons = (s.scoutBeacons - 1).coerceAtLeast(0),
+                                            breachAlertActive = false,
+                                            breachActive = false,
+                                            infectedUntilMs = 0L
+                                        )
+                                    }
+                                    scope.launch { snackbarHostState.showSnackbar("Scout Beacon deployed — breach absorbed.") }
+                                }
+                            },
+                            onSetFocusMinutes = { m ->
+                                if (!timerRunning) updateState { it.copy(focusMinutes = m.coerceIn(5, 180)) }
                             }
                         )
 
@@ -1357,6 +1665,18 @@ fun SaveRoomApp() {
                                     }
                                 }
                             },
+                            onBuyRation = {
+                                if (state.focusPoints >= 35) {
+                                    soundEffects.playHerbChime()
+                                    updateState { s -> s.copy(focusPoints = s.focusPoints - 35, energyRations = s.energyRations + 1) }
+                                }
+                            },
+                            onBuyBeacon = {
+                                if (state.focusPoints >= 80) {
+                                    triggerInkRibbonLedger()
+                                    updateState { s -> s.copy(focusPoints = s.focusPoints - 80, scoutBeacons = s.scoutBeacons + 1) }
+                                }
+                            },
                             onTradeRibbon = {
                                 if (state.focusPoints >= 30) {
                                     triggerInkRibbonLedger()
@@ -1419,6 +1739,7 @@ fun SaveRoomApp() {
                                 }
                             },
                             onStartQuickFocus = {
+                                sessionMinutes = 15
                                 remainingSeconds = 15 * 60
                                 timerRunning = true
                                 syncContainmentLock(true)
@@ -1488,40 +1809,35 @@ fun SaveRoomApp() {
 
                         AppSection.REELS_FRIENDS -> ReelsAnalyticsScreen(
                             state = state,
+                            watcherOn = reelsWatcherOn,
+                            onEnableWatcher = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            },
                             onLogReel = { delta ->
-                                val nextCount = (state.dailyReelsWatched + delta).coerceAtLeast(0)
-                                val overCap = nextCount > state.dailyReelsCap
-                                if (overCap && delta > 0) {
+                                val (next, crossed) = ReelsCounter.add(state, "", delta.coerceAtLeast(0))
+                                if (crossed) {
                                     soundEffects.playBreachAlarm()
-                                    TaskAlarmScheduler.showBreachNotification(context, "Reels/Shorts cap exceeded ($nextCount/${state.dailyReelsCap})")
+                                    TaskAlarmScheduler.showBreachNotification(context, "Reels/Shorts cap exceeded (${next.dailyReelsWatched}/${next.dailyReelsCap})")
                                 } else {
                                     soundEffects.playUiTap()
                                 }
-                                updateState { s ->
-                                    val nextDay = s.reelsDaySeries.toMutableList().apply {
-                                        if (isNotEmpty()) this[lastIndex] = nextCount
-                                    }
-                                    s.copy(
-                                        dailyReelsWatched = nextCount,
-                                        reelsDaySeries = nextDay,
-                                        breachAlertActive = overCap,
-                                        breachActive = overCap
-                                    )
-                                }
+                                updateState { next }
                             },
                             onResetReels = {
-                                soundEffects.playHerbChime()
-                                TaskAlarmScheduler.cancelBreachNotification(context)
+                                soundEffects.playUiTap()
                                 updateState { s ->
                                     val nextDay = s.reelsDaySeries.toMutableList().apply {
                                         if (isNotEmpty()) this[lastIndex] = 0
                                     }
+                                    // Resets today's count only. A breach still needs a herb or spray.
                                     s.copy(
                                         dailyReelsWatched = 0,
+                                        instaReelsToday = 0,
+                                        ytShortsToday = 0,
                                         estimatedSessionReels = 0,
-                                        reelsDaySeries = nextDay,
-                                        breachAlertActive = false,
-                                        breachActive = false
+                                        reelsDaySeries = nextDay
                                     )
                                 }
                             },
@@ -1538,8 +1854,8 @@ fun SaveRoomApp() {
                             },
                             onLinkGmail = { email ->
                                 triggerInkRibbonLedger()
-                                updateState { it.copy(linkedGmail = email.trim(), lastBackupAtMs = System.currentTimeMillis()) }
-                                scope.launch { snackbarHostState.showSnackbar("Account snapshot saved for ${email.trim()}") }
+                                updateState { it.copy(linkedGmail = email.trim()) }
+                                scope.launch { snackbarHostState.showSnackbar("Gmail saved for calendar events. For a real backup, use Settings → Backup.") }
                             }
                         )
 
@@ -1596,141 +1912,14 @@ fun SaveRoomApp() {
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
                             },
-                            onStartContainment = {
-                                syncContainmentLock(true)
-                                triggerInkRibbonLedger()
-                            },
                             onSaveBackup = { email ->
-                                val now = System.currentTimeMillis()
-                                updateState { it.copy(linkedGmail = email.trim(), lastBackupAtMs = now) }
+                                updateState { it.copy(linkedGmail = email.trim()) }
                                 triggerInkRibbonLedger()
-                                scope.launch { snackbarHostState.showSnackbar("Snapshot saved for ${email.trim()}") }
-                            }
+                                scope.launch { snackbarHostState.showSnackbar("Calendar account saved: ${email.trim()}") }
+                            },
+                            onExportBackup = { backupExporter.launch(SaveRoomBackup.suggestedFileName()) },
+                            onImportBackup = { backupRestorer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
                         )
-
-                        AppSection.LAB -> {
-                            // TEMP_TEST_FEATURE: Remove AppSection.LAB branch after QA testing
-                            QaTimeLabScreen(
-                                state = state,
-                                onFastForwardHours = { hrs ->
-                                    val shiftMs = hrs.toLong() * 3_600_000L
-                                    updateState { cur ->
-                                        cur.copy(
-                                            lastSessionTickMs = if (cur.lastSessionTickMs > 0L) cur.lastSessionTickMs - shiftMs else System.currentTimeMillis() - shiftMs,
-                                            focusPoints = (cur.focusPoints + (hrs * 5)).coerceAtLeast(0)
-                                        )
-                                    }
-                                    soundEffects.playTreeGrow()
-                                },
-                                onTriggerBreach = {
-                                    updateState { it.copy(breachAlertActive = true, breachActive = true, infectedUntilMs = System.currentTimeMillis() + 120_000L) }
-                                    TaskAlarmScheduler.showBreachNotification(context, "QA Simulated Biohazard Breach")
-                                    soundEffects.playBreachAlarm()
-                                },
-                                onCureBreach = {
-                                    TaskAlarmScheduler.cancelBreachNotification(context)
-                                    updateState { it.copy(breachAlertActive = false, breachActive = false, infectedUntilMs = 0L) }
-                                    soundEffects.playHerbChime()
-                                },
-                                onSqueezePet = {
-                                    squeezeScale = 0.84f
-                                    updateState { it.copy(squeezeCount = it.squeezeCount + 1, focusPoints = it.focusPoints + 5) }
-                                    soundEffects.playPetSqueeze()
-                                },
-                                onPlayBreachSound = {
-                                    soundEffects.playBreachAlarm()
-                                },
-                                onStepLevel = { delta ->
-                                    soundEffects.playLevelUp()
-                                    updateState { cur ->
-                                        val nextLv = (cur.sanctuaryLevel + delta).coerceAtLeast(1)
-                                        val nextCycle = ProgressionCatalog.prestigeCycle(nextLv)
-                                        cur.copy(
-                                            sanctuaryLevel = nextLv,
-                                            reVaultCycleIndex = nextCycle,
-                                            reVaultClaimsInCycle = if (nextCycle != cur.reVaultCycleIndex) emptyMap() else cur.reVaultClaimsInCycle,
-                                            focusPoints = (cur.focusPoints + (delta * 80)).coerceAtLeast(0)
-                                        )
-                                    }
-                                },
-                                onStepMission = {
-                                    triggerInkRibbonLedger()
-                                    updateState { cur ->
-                                        when {
-                                            !cur.levelFocusDone -> cur.copy(levelFocusDone = true)
-                                            !cur.levelOutdoorDone -> cur.copy(levelOutdoorDone = true)
-                                            else -> cur.copy(
-                                                sanctuaryLevel = cur.sanctuaryLevel + 1,
-                                                focusPoints = cur.focusPoints + 100,
-                                                levelFocusDone = false,
-                                                levelOutdoorDone = false
-                                            )
-                                        }
-                                    }
-                                },
-                                onAdvancePetStage = {
-                                    soundEffects.playHerbChime()
-                                    updateState { cur ->
-                                        val pet = ProgressionCatalog.allPets.firstOrNull { it.id == cur.activePetId } ?: ProgressionCatalog.allPets.first()
-                                        val nextStage = (cur.petGrowthStage(pet) % 3) + 1
-                                        cur.copy(petStageOverride = cur.petStageOverride + (pet.id to nextStage))
-                                    }
-                                },
-                                onAdvanceTreeStage = {
-                                    soundEffects.playTreeGrow()
-                                    val idx = state.selectedGardenIndex.coerceIn(0, 8)
-                                    updateState { cur ->
-                                        val nextGrid = cur.gardenPlots9.mapIndexed { i, p ->
-                                            if (i == idx) {
-                                                val sp = p.species ?: cur.selectedForestSpecies
-                                                val nextSt = if (p.species == null) 1 else ((p.stage % 4) + 1)
-                                                p.copy(species = sp, sessionsCompleted = (nextSt - 1) * 2, stageOverride = nextSt)
-                                            } else p
-                                        }
-                                        cur.copy(gardenPlots9 = nextGrid)
-                                    }
-                                },
-                                onFillGarden = {
-                                    soundEffects.playTreeGrow()
-                                    updateState { cur ->
-                                        val filled = (0 until 9).map { idx ->
-                                            val sp = TreeSpecies.entries[idx % TreeSpecies.entries.size]
-                                            ForestPlot("qa-g-$idx", sp, sessionsCompleted = 6, stageOverride = 4)
-                                        }
-                                        cur.copy(gardenPlots9 = filled)
-                                    }
-                                },
-                                onPreviewAdminBanner = {
-                                    soundEffects.playTypewriterSave()
-                                    activePoster = SaveRoomPoster(
-                                        posterId = "qa-preview-${System.currentTimeMillis()}",
-                                        title = "SAVE ROOM DISPATCH • TEST BANNER",
-                                        message = "Verified admin dispatch preview active on Save Room Home.",
-                                        badgeTag = "ADMIN PREVIEW"
-                                    )
-                                    section = AppSection.HOME
-                                },
-                                onTestReelsPill = {
-                                    if (Settings.canDrawOverlays(context)) {
-                                        context.startService(
-                                            Intent(context, ContainmentService::class.java).apply {
-                                                action = ContainmentService.ACTION_SHOW_REELS_PILL
-                                            }
-                                        )
-                                    } else {
-                                        scope.launch { snackbarHostState.showSnackbar("Grant Display Over Other Apps first") }
-                                    }
-                                },
-                                onResetFreshState = {
-                                    soundEffects.playUiTap()
-                                    TaskAlarmScheduler.cancelBreachNotification(context)
-                                    val fresh = PlushieState(doorUnlocked = true, lastSessionTickMs = System.currentTimeMillis())
-                                    state = fresh
-                                    PlushieStorage.save(context, fresh)
-                                    scope.launch { snackbarHostState.showSnackbar("Reset to fresh Lv.1 Save Room") }
-                                }
-                            )
-                        }
                     }
 
                     if (inkStampVisible) {
@@ -1790,10 +1979,17 @@ private fun EntryGateScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
+        Text(
+            androidx.compose.ui.res.stringResource(R.string.app_name),
+            color = Color(0xFFE5B54B),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(4.dp))
         Text("SAVE ROOM GATEKEEPER", color = Color(0xFF39D98A), fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Enter operator ID & any dummy keycode to unseal Save Room.",
+            "Enter your name and any keycode to unseal the Save Room.",
             color = Color(0xFFB5C7BE),
             fontSize = 14.sp
         )
@@ -1809,7 +2005,7 @@ private fun EntryGateScreen(
         OutlinedTextField(
             value = passcode,
             onValueChange = onPasscodeChange,
-            label = { Text("Dummy Passcode (any entry)", maxLines = 1, softWrap = false) },
+            label = { Text("Keycode (anything works)", maxLines = 1, softWrap = false) },
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -1830,13 +2026,18 @@ private fun StreakCalendarCard(state: PlushieState) {
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Streak Calendar • ${state.focusStreakDays}d Active", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Text(if (state.focusStreakDays > 0) "Focus streak • ${state.focusStreakDays} day${if (state.focusStreakDays == 1) "" else "s"}" else "Focus streak • start today", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 Text("Day $today", color = Color(0xFF39D98A), fontSize = 12.sp, maxLines = 1, softWrap = false)
             }
-            for (week in 0 until 4) {
+            val daysInMonth = Calendar.getInstance().getActualMaximum(Calendar.DAY_OF_MONTH)
+            for (week in 0 until (daysInMonth + 6) / 7) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                     for (d in 1..7) {
                         val dayNum = week * 7 + d
+                        if (dayNum > daysInMonth) {
+                            Spacer(Modifier.weight(1f))
+                            continue
+                        }
                         val checked = dayNum in state.activeCalendarDays
                         val isToday = dayNum == today
                         Box(
@@ -1864,9 +2065,120 @@ private fun StreakCalendarCard(state: PlushieState) {
 }
 
 @Composable
+private fun CalmFocusCard(
+    state: PlushieState,
+    timeText: String,
+    onPause: () -> Unit,
+    onEndBlock: () -> Unit
+) {
+    val workingOn = state.tasks.firstOrNull { !it.done }?.title
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF101814))) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "Shield active · ${state.sessionDistractionHits} breach${if (state.sessionDistractionHits == 1) "" else "es"}",
+                    fontSize = 11.sp,
+                    color = Color(0xFF9BB5A8),
+                    maxLines = 1
+                )
+                Text(timeText, fontSize = 64.sp, fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), maxLines = 1, softWrap = false)
+                Text("remaining", fontSize = 12.sp, color = Color(0xFF9BB5A8))
+                Spacer(Modifier.height(6.dp))
+                Text("WORKING ON", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5C7BE))
+                Text(workingOn ?: "Free focus", fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        MusicDeckCard()
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f)) { Text("Pause", maxLines = 1) }
+            Button(onClick = onEndBlock, modifier = Modifier.weight(1f)) { Text("End block", maxLines = 1) }
+        }
+        Text(
+            "No quotes, posters or mystery boxes until the break. Rewards appear when the block ends.",
+            fontSize = 11.sp,
+            color = Color(0xFF9BB5A8)
+        )
+    }
+}
+
+@Composable
+private fun MusicDeckCard() {
+    val context = LocalContext.current
+    var access by remember { mutableStateOf(MusicDeck.hasAccess(context)) }
+    var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            access = MusicDeck.hasAccess(context)
+            nowPlaying = if (access) MusicDeck.read(context) else null
+            delay(1000L)
+        }
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("MUSIC", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5C7BE))
+            val np = nowPlaying
+            when {
+                !access -> {
+                    Text("Control Spotify or any music app from here, without leaving focus.", fontSize = 13.sp)
+                    Text(
+                        "Android calls this \"notification access\". Save Room only reads the song name and artist; it ignores your notifications and stores nothing.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF9BB5A8)
+                    )
+                    OutlinedButton(onClick = { MusicDeck.openAccessSettings(context) }) {
+                        Text("Connect music controls", maxLines = 1)
+                    }
+                }
+                np == null -> {
+                    Text("Nothing playing.", fontSize = 13.sp)
+                    OutlinedButton(onClick = {
+                        if (!MusicDeck.openMusicApp(context)) {
+                            android.widget.Toast.makeText(context, "No music app found", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("Open music app", maxLines = 1) }
+                }
+                else -> {
+                    Text(np.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(np.artist, np.appLabel).filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 12.sp,
+                        color = Color(0xFF9BB5A8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { MusicDeck.previous(context) }) { Text("⏮ Prev") }
+                        Button(onClick = { MusicDeck.togglePlay(context); nowPlaying = np.copy(playing = !np.playing) }) {
+                            Text(if (np.playing) "Pause" else "Play")
+                        }
+                        TextButton(onClick = { MusicDeck.next(context) }) { Text("Next ⏭") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Which slice of the home screen to show. HOME is the calm view; the rest live under Attaché. */
+private enum class HomeMode { HOME, TASKS, CALENDAR, CHALLENGES }
+
+private fun homeModeOf(section: AppSection): HomeMode = when (section) {
+    AppSection.TASKS -> HomeMode.TASKS
+    AppSection.CALENDAR -> HomeMode.CALENDAR
+    AppSection.CHALLENGES -> HomeMode.CHALLENGES
+    else -> HomeMode.HOME
+}
+
+@Composable
 private fun MinimalHomeScreen(
     state: PlushieState,
     activePoster: SaveRoomPoster?,
+    onPosterCta: (String) -> Unit = {},
+    onDismissPoster: (SaveRoomPoster) -> Unit = {},
     sensorStatus: String,
     lowLightNightOps: Boolean,
     remainingSeconds: Int,
@@ -1885,7 +2197,13 @@ private fun MinimalHomeScreen(
     onToggleTask: (TodoItem) -> Unit,
     onRemoveTask: (TodoItem) -> Unit,
     onScheduleAlarm: (TodoItem) -> Unit,
-    onScheduleCalendar: (TodoItem) -> Unit
+    onScheduleCalendar: (TodoItem) -> Unit,
+    mode: HomeMode = HomeMode.HOME,
+    onOpenTasks: () -> Unit = {},
+    onSetFocusMinutes: (Int) -> Unit = {},
+    onUseBeacon: () -> Unit = {},
+    appUpdate: AppUpdate? = null,
+    showPetCard: Boolean = false
 ) {
     val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
         ?: ProgressionCatalog.allPets.first()
@@ -1893,13 +2211,15 @@ private fun MinimalHomeScreen(
     val secs = remainingSeconds % 60
     val isBreach = state.breachAlertActive || state.breachActive
     val boxReady = state.lastMysteryBoxDayKey != todayKey()
+    // Calm focus mode: while a block runs, home shows only the clock, the task and music.
+    val home = mode == HomeMode.HOME && !timerRunning
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        if (!state.firstTimeGuideDismissed) {
+        if (home && !state.firstTimeGuideDismissed) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF16241E))) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1917,7 +2237,23 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (state.latestUnlockTip.isNotBlank()) {
+        if (home && appUpdate != null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF14233A))) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("UPDATE ${appUpdate.versionName} IS READY", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        if (appUpdate.notes.isNotBlank()) Text(appUpdate.notes, color = Color(0xFFEAF3EE), fontSize = 12.sp)
+                        Text(
+                            "Updates for this app are installed over USB from the laptop (Android blocks them from the browser because of the reel counter and music controls). Your progress stays.",
+                            color = Color(0xFF9BB5A8),
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        if (home && state.latestUnlockTip.isNotBlank()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2A1A))) {
                     Row(
@@ -1932,19 +2268,27 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (activePoster != null) {
+        if (home && activePoster != null) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18221D))) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(activePoster.badgeTag, color = Color(0xFFE5B54B), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(activePoster.badgeTag, color = Color(0xFFE5B54B), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { onDismissPoster(activePoster) }) { Text("✕", color = Color(0xFF9BB5A8)) }
+                        }
                         Text(activePoster.title, color = Color(0xFFEAF3EE), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         Text(activePoster.message, color = Color(0xFFB5C7BE), fontSize = 12.sp)
+                        if (activePoster.targetSection.isNotBlank() && activePoster.ctaLabel.isNotBlank()) {
+                            OutlinedButton(onClick = { onPosterCta(activePoster.targetSection) }) {
+                                Text(activePoster.ctaLabel, maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
                 }
             }
         }
 
-        if (isBreach) {
+        if (mode == HomeMode.HOME && isBreach) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1216))) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1966,12 +2310,26 @@ private fun MinimalHomeScreen(
                                 Text("Use First Aid Spray", maxLines = 1, softWrap = false)
                             }
                         }
+                        if (state.scoutBeacons > 0) {
+                            OutlinedButton(onClick = onUseBeacon, modifier = Modifier.fillMaxWidth()) {
+                                Text("Deploy Scout Beacon (${state.scoutBeacons})", maxLines = 1, softWrap = false)
+                            }
+                        }
                     }
                 }
             }
         }
 
-        item {
+        if (mode == HomeMode.HOME && timerRunning) item {
+            CalmFocusCard(
+                state = state,
+                timeText = "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}",
+                onPause = onToggleTimer,
+                onEndBlock = onCompleteNow
+            )
+        }
+
+        if (home) item {
             Card(colors = CardDefaults.cardColors(containerColor = if (isBreach) Color(0xFF281216) else if (lowLightNightOps) Color(0xFF101814) else Color(0xFF131C18))) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -2000,6 +2358,23 @@ private fun MinimalHomeScreen(
                         maxLines = 1,
                         softWrap = false
                     )
+                    if (!timerRunning) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { onSetFocusMinutes(state.focusMinutes - 5) }, enabled = state.focusMinutes > 5) { Text("−5") }
+                            Text("${state.focusMinutes} min block", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                            TextButton(onClick = { onSetFocusMinutes(state.focusMinutes + 5) }, enabled = state.focusMinutes < 180) { Text("+5") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(15, 25, 45, 60).forEach { m ->
+                                FilterChip(
+                                    selected = state.focusMinutes == m,
+                                    onClick = { onSetFocusMinutes(m) },
+                                    label = { Text("$m", maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onToggleTimer) {
@@ -2013,7 +2388,27 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (home) item {
+            val open = state.tasks.filterNot { it.done }
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Today's top 3", fontWeight = FontWeight.Bold)
+                    if (open.isEmpty()) {
+                        Text("No open tasks. Add one in Attaché → Tasks.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        open.take(3).forEach { t ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = false, onCheckedChange = { onToggleTask(t) })
+                                Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (open.size > 3) Text("+${open.size - 3} more", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = onOpenTasks) { Text("All tasks") }
+                }
+            }
+        }
+        if (home) item {
             val boxRes = drawableIdOrZero(LocalContext.current, "prop_mystery_box")
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Row(
@@ -2041,7 +2436,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.CHALLENGES) item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Latest Updates & Daily Challenges", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), fontSize = 13.sp, maxLines = 1, softWrap = false)
@@ -2052,11 +2447,11 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.CALENDAR) item {
             StreakCalendarCard(state = state)
         }
 
-        item {
+        if (showPetCard) item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18)),
                 modifier = Modifier.fillMaxWidth().clickable { onOpenSanctuary() }
@@ -2110,7 +2505,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.CHALLENGES) item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -2126,7 +2521,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.TASKS) item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2143,7 +2538,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        items(state.tasks, key = { it.id }) { item ->
+        if (mode == HomeMode.TASKS) items(state.tasks, key = { it.id }) { item ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2173,7 +2568,7 @@ private fun MinimalHomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onScheduleAlarm(item) }) {
-                        Text("Alarm +1h", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        Text("Alarm", fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(onClick = { onScheduleCalendar(item) }) {
                         Text("Calendar", fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -2372,6 +2767,28 @@ private fun SanctuaryScreen(
                             }
                             OutlinedButton(onClick = onFeedPet, enabled = !isBreach && state.focusPoints >= 10, modifier = Modifier.weight(1f)) {
                                 Text("Feed (10 FP)", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (state.energyRations > 0) {
+                            val rationRes = drawableIdOrZero(LocalContext.current, "item_energy_ration")
+                            OutlinedButton(
+                                onClick = {
+                                    soundEffects.playHerbChime()
+                                    updateState { s ->
+                                        s.copy(
+                                            energyRations = (s.energyRations - 1).coerceAtLeast(0),
+                                            axolotlHunger = (s.axolotlHunger + 25).coerceIn(0, 100)
+                                        )
+                                    }
+                                },
+                                enabled = !isBreach,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (rationRes != 0) {
+                                    Image(painter = painterResource(rationRes), contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                }
+                                Text("Energy Ration ×${state.energyRations} (+25 fullness)", maxLines = 1, softWrap = false)
                             }
                         }
                         if (state.canNamePets) {
@@ -2601,7 +3018,9 @@ private fun MarketplaceScreen(
     onApplyFertilizer: () -> Unit,
     onTradeHerb: () -> Unit,
     onTradeSpray: () -> Unit,
-    onTradeRibbon: () -> Unit
+    onTradeRibbon: () -> Unit,
+    onBuyRation: () -> Unit = {},
+    onBuyBeacon: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var marketTab by remember { mutableStateOf("Relics") }
@@ -2648,6 +3067,23 @@ private fun MarketplaceScreen(
                         }
                         Button(onClick = onTradeSpray, enabled = state.focusPoints >= 60, modifier = Modifier.fillMaxWidth()) {
                             Text("Breach Antidote Spray (60 FP)", maxLines = 1, softWrap = false)
+                        }
+                        listOf(
+                            Triple("item_energy_ration", "Energy Ration (35 FP) · +25 pet fullness", 35 to onBuyRation),
+                            Triple("item_scout_beacon", "Scout Beacon (80 FP) · absorbs one breach", 80 to onBuyBeacon)
+                        ).forEach { (res, label, costAndAction) ->
+                            val rid = drawableIdOrZero(ctx, res)
+                            OutlinedButton(
+                                onClick = costAndAction.second,
+                                enabled = state.focusPoints >= costAndAction.first,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (rid != 0) {
+                                    Image(painter = painterResource(rid), contentDescription = null, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                }
+                                Text(label, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -2842,7 +3278,8 @@ private fun MotivationCornerScreen(
     onStartQuickFocus: () -> Unit
 ) {
     val squad = ProgressionCatalog.allPets.filter { it.id in state.unlockedPetIds }
-    var fastTick by remember { mutableIntStateOf(0) }
+    var fastTick by remember { mutableIntStateOf(0) }   // quotes: slow
+    var danceTick by remember { mutableIntStateOf(0) }  // squad dance frames: fast
     var cuteActionTag by remember { mutableStateOf("Happy Hop!") }
 
     val cuteActions = listOf("Happy Hop!", "Heart Burst!", "Star Wiggle!", "Cozy Spin!", "Squad Salute!")
@@ -2854,12 +3291,20 @@ private fun MotivationCornerScreen(
         "Small focus blocks stack into massive 30-level loops!"
     )
 
-    // Faster 2.6s quote & cute reaction cadence
+    // Calm cadence: one quote every 20 s (was 2.6 s) so it doesn't pull focus
     LaunchedEffect(Unit) {
         while (true) {
-            delay(2600L)
+            delay(20_000L)
             fastTick += 1
             cuteActionTag = cuteActions[Random.nextInt(cuteActions.size)]
+        }
+    }
+
+    // The squad keeps dancing: a new cheer frame / hop every 650 ms
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(650L)
+            danceTick += 1
         }
     }
 
@@ -2908,7 +3353,7 @@ private fun MotivationCornerScreen(
                     squad.chunked(3).forEachIndexed { rowIdx, rowPets ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             rowPets.forEachIndexed { colIdx, pet ->
-                                val jumpOffset = if ((fastTick + rowIdx + colIdx) % 2 == 0) (-5).dp else 0.dp
+                                val jumpOffset = if ((danceTick + rowIdx + colIdx) % 2 == 0) (-5).dp else 0.dp
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
@@ -2924,7 +3369,7 @@ private fun MotivationCornerScreen(
                                         breach = false,
                                         roaming = false,
                                         cheering = true,
-                                        animTick = fastTick + colIdx,
+                                        animTick = danceTick + colIdx,
                                         modifier = Modifier.size(68.dp)
                                     )
                                     Text(
@@ -2963,6 +3408,27 @@ private fun LevelsLoopScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        if (state.isMultiPropOverclock) item {
+            val emblem = drawableIdOrZero(LocalContext.current, "item_overclock_emblem")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF1C2318), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color(0xFFE5B54B), RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (emblem != 0) {
+                    Image(painter = painterResource(emblem), contentDescription = "Overclock Emblem", contentScale = ContentScale.Fit, modifier = Modifier.size(44.dp))
+                }
+                Column {
+                    Text("OVERCLOCK EMBLEM", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text("Loop cleared. Equip up to ${state.maxAllowedProps} props until Lv.${(state.prestigeCycle * 30) + 5}.", color = Color(0xFFEAF3EE), fontSize = 11.sp)
+                }
+            }
+        }
+
         item {
             Text(
                 text = "${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} — ${tpl.title}",
@@ -3073,7 +3539,9 @@ private fun ReelsAnalyticsScreen(
     onChangeCap: (Int) -> Unit,
     onChangeScrollRatio: (Int) -> Unit,
     onSaveInstaHandle: (String) -> Unit,
-    onLinkGmail: (String) -> Unit
+    onLinkGmail: (String) -> Unit,
+    watcherOn: Boolean = false,
+    onEnableWatcher: () -> Unit = {}
 ) {
     var period by remember { mutableStateOf("Day") }
     var emailInput by remember(state.linkedGmail) { mutableStateOf(state.linkedGmail) }
@@ -3090,6 +3558,38 @@ private fun ReelsAnalyticsScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
+            Card(colors = CardDefaults.cardColors(containerColor = if (watcherOn) Color(0xFF13241B) else Color(0xFF241F12))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (watcherOn) "Automatic reel counter: ON" else "Automatic reel counter: OFF",
+                        fontWeight = FontWeight.Bold,
+                        color = if (watcherOn) Color(0xFF39D98A) else Color(0xFFE5B54B),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        "Counts Instagram reels automatically — one per new reel, never taps or feed scrolling. " +
+                            "YouTube Shorts: tap +1 on the pill. Android calls this an accessibility service; it can't read the screen, messages or typing, and stores only the daily counts.",
+                        color = Color(0xFFB5C7BE),
+                        fontSize = 11.sp
+                    )
+                    if (!watcherOn) {
+                        Text(
+                            "If Android says \"Restricted setting\": open App info → ⋮ (top right) → Allow restricted settings, then try again.",
+                            color = Color(0xFF9BB5A8),
+                            fontSize = 11.sp
+                        )
+                        Button(onClick = onEnableWatcher, modifier = Modifier.fillMaxWidth()) {
+                            Text("Turn on: Installed apps → Save Room reel counter", maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        Text("On OPPO/Realme phones: allow background running for Save Room in Battery settings, or Android may switch the counter off.", color = Color(0xFF9BB5A8), fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -3101,6 +3601,13 @@ private fun ReelsAnalyticsScreen(
                         softWrap = false
                     )
                     Text(
+                        text = "Instagram ${state.instaReelsToday} · YouTube ${state.ytShortsToday} · counted automatically today",
+                        color = Color(0xFFEAF3EE),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    if (!watcherOn) Text(
                         text = "Scroll-estimated Reels/Shorts: ${state.estimatedSessionReels} (${state.scrollsPerReel} scrolls ≈ 1 Reel)",
                         color = Color(0xFFB5C7BE),
                         fontSize = 12.sp,
@@ -3117,7 +3624,7 @@ private fun ReelsAnalyticsScreen(
                         OutlinedButton(onClick = { onChangeCap(-5) }) { Text("-5", maxLines = 1, softWrap = false) }
                         OutlinedButton(onClick = { onChangeCap(5) }) { Text("+5", maxLines = 1, softWrap = false) }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!watcherOn) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Scrolls/Reel:", color = Color(0xFFB5C7BE), maxLines = 1, softWrap = false)
                         OutlinedButton(onClick = { onChangeScrollRatio(-1) }) { Text("-1", maxLines = 1, softWrap = false) }
                         OutlinedButton(onClick = { onChangeScrollRatio(1) }) { Text("+1", maxLines = 1, softWrap = false) }
@@ -3147,7 +3654,7 @@ private fun ReelsAnalyticsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Instagram Handle & Snapshot Sync", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Text("Instagram Handle & Calendar Account", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                     OutlinedTextField(
                         value = instaInput,
                         onValueChange = { instaInput = it },
@@ -3174,7 +3681,7 @@ private fun ReelsAnalyticsScreen(
                         enabled = emailInput.contains("@"),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Snapshot", maxLines = 1, softWrap = false)
+                        Text("Save Gmail for Calendar", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -3220,118 +3727,6 @@ private fun HistoryScreen(
     }
 }
 
-// TEMP_TEST_FEATURE: Remove QaTimeLabScreen & AppSection.LAB after testing completes
-@Composable
-private fun QaTimeLabScreen(
-    state: PlushieState,
-    onFastForwardHours: (Int) -> Unit,
-    onTriggerBreach: () -> Unit,
-    onCureBreach: () -> Unit,
-    onSqueezePet: () -> Unit,
-    onPlayBreachSound: () -> Unit,
-    onStepLevel: (Int) -> Unit,
-    onStepMission: () -> Unit,
-    onAdvancePetStage: () -> Unit,
-    onAdvanceTreeStage: () -> Unit,
-    onFillGarden: () -> Unit,
-    onPreviewAdminBanner: () -> Unit,
-    onTestReelsPill: () -> Unit,
-    onResetFreshState: () -> Unit
-) {
-    val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId } ?: ProgressionCatalog.allPets.first()
-    val activePlot = state.selectedPlot
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("TEMP QA — 30-LV LOOP & MISSIONS", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
-                    Text(
-                        "Lv.${state.sanctuaryLevel} • Overclock=${state.isMultiPropOverclock} • Focus=${state.levelFocusDone} • Outdoor=${state.levelOutdoorDone}",
-                        color = Color(0xFFEAF3EE),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onStepLevel(1) }, modifier = Modifier.weight(1f)) {
-                            Text("Next Lv (+1)", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onStepMission, modifier = Modifier.weight(1f)) {
-                            Text("Step Mission", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onStepLevel(30) }, modifier = Modifier.weight(1f)) {
-                            Text("Jump +30 Lv", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = { onFastForwardHours(12) }, modifier = Modifier.weight(1f)) {
-                            Text("+12h Time", maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("TEMP QA — PETS, 3x3 GARDEN & METALLIC SFX", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), maxLines = 1, softWrap = false)
-                    Text(
-                        "${activePet.name} St.${state.petGrowthStage(activePet)}/3 • Plot #${state.selectedGardenIndex + 1} St.${activePlot.stage}/4 • Mature ${state.maturePlotCount}/9",
-                        color = Color(0xFFB5C7BE),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onAdvancePetStage, modifier = Modifier.weight(1f)) {
-                            Text("Grow Pet", maxLines = 1, softWrap = false)
-                        }
-                        Button(onClick = onAdvanceTreeStage, modifier = Modifier.weight(1f)) {
-                            Text("Grow Tree", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onFillGarden, modifier = Modifier.weight(1f)) {
-                            Text("Fill 3x3", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onSqueezePet, modifier = Modifier.weight(1f)) {
-                            Text("Squeeze", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onTriggerBreach, modifier = Modifier.weight(1f)) {
-                            Text("Breach", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onCureBreach, modifier = Modifier.weight(1f)) {
-                            Text("Clear Breach", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onPreviewAdminBanner, modifier = Modifier.weight(1f)) {
-                            Text("Test Banner", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onTestReelsPill, modifier = Modifier.weight(1f)) {
-                            Text("Test Reels Pill", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    OutlinedButton(onClick = onPlayBreachSound, modifier = Modifier.fillMaxWidth()) {
-                        Text("Test Metallic RE Breach SFX", maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(onClick = onResetFreshState, modifier = Modifier.fillMaxWidth()) {
-                        Text("Reset to Fresh Lv.1 State", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun SettingsAndPermissionsScreen(
     state: PlushieState,
@@ -3348,8 +3743,9 @@ private fun SettingsAndPermissionsScreen(
     onOpenAppSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
-    onStartContainment: () -> Unit,
-    onSaveBackup: (String) -> Unit
+    onSaveBackup: (String) -> Unit,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {}
 ) {
     var gmailDraft by remember(state.linkedGmail) { mutableStateOf(state.linkedGmail) }
 
@@ -3367,7 +3763,7 @@ private fun SettingsAndPermissionsScreen(
                         Switch(checked = state.overlayEnabled, onCheckedChange = onToggleOverlay)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Pet Care Notifications", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                        Text("Pet care & daily reminders", color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                         Switch(checked = state.careAlertsEnabled, onCheckedChange = onToggleCareAlerts)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -3382,9 +3778,6 @@ private fun SettingsAndPermissionsScreen(
                         OutlinedButton(onClick = onTestSound, modifier = Modifier.weight(1f)) {
                             Text("Test Sound", maxLines = 1, softWrap = false)
                         }
-                        OutlinedButton(onClick = onStartContainment, modifier = Modifier.weight(1f)) {
-                            Text("Arm Watcher", maxLines = 1, softWrap = false)
-                        }
                     }
                     OutlinedButton(onClick = onReopenGuide, modifier = Modifier.fillMaxWidth()) {
                         Text("Show First-Time Operator Guide", maxLines = 1, softWrap = false)
@@ -3396,18 +3789,45 @@ private fun SettingsAndPermissionsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Gmail Progress Snapshot", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    var confirmRestore by remember { mutableStateOf(false) }
+                    Text("Backup & Restore", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                     Text(
-                        text = if (state.lastBackupAtMs > 0L) "Last snapshot saved" else "No snapshot saved yet",
+                        text = if (state.lastBackupAtMs > 0L)
+                            "Last backup: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(state.lastBackupAtMs))
+                        else "No backup yet",
                         color = Color(0xFFB5C7BE),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
+                        fontSize = 12.sp
                     )
+                    Text(
+                        "Saves all progress to a file you pick — phone storage or Google Drive. Nothing is sent anywhere else.",
+                        color = Color(0xFF9BB5A8),
+                        fontSize = 11.sp
+                    )
+                    Button(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
+                        Text("Save backup file", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(onClick = { confirmRestore = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Restore from backup file", maxLines = 1, softWrap = false)
+                    }
+                    if (confirmRestore) {
+                        AlertDialog(
+                            onDismissRequest = { confirmRestore = false },
+                            title = { Text("Replace current progress?") },
+                            text = { Text("Everything in the app will be replaced by the backup file. Your current progress is kept once as a spare copy inside the app.") },
+                            confirmButton = {
+                                TextButton(onClick = { confirmRestore = false; onImportBackup() }) { Text("Choose file") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmRestore = false }) { Text("Cancel") }
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    Text("Calendar account (optional)", fontSize = 12.sp, color = Color(0xFFB5C7BE))
                     OutlinedTextField(
                         value = gmailDraft,
                         onValueChange = { gmailDraft = it },
-                        label = { Text("Gmail Account", maxLines = 1, softWrap = false) },
+                        label = { Text("Gmail for calendar events", maxLines = 1, softWrap = false) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3416,7 +3836,7 @@ private fun SettingsAndPermissionsScreen(
                         enabled = gmailDraft.contains("@"),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Progress Snapshot", maxLines = 1, softWrap = false)
+                        Text("Save calendar account", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -3448,3 +3868,4 @@ private fun SettingsAndPermissionsScreen(
         }
     }
 }
+

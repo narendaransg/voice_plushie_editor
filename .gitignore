@@ -27,3 +27,4 @@ release/
 # Local-only assets
 assets/
 models/
+*:Zone.Identifier
