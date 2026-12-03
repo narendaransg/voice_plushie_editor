@@ -1,4 +1,4 @@
-# Scroll: plushie (the Save Room app)
+# Scroll: plushie (the "u got this!!!" app, Save Room inside)
 
 description: How to run the Save Room Android app (com.raccoon.plushie): posters, releases and updates, first install on her phone, the signing key, troubleshooting. The full runbook is OPERATOR_MANUAL.md in ~/voice_plushie_editor/android_plushie/docs.
 

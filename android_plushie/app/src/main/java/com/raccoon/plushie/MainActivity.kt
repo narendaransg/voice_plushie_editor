@@ -1979,6 +1979,13 @@ private fun EntryGateScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
+        Text(
+            androidx.compose.ui.res.stringResource(R.string.app_name),
+            color = Color(0xFFE5B54B),
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(Modifier.height(4.dp))
         Text("SAVE ROOM GATEKEEPER", color = Color(0xFF39D98A), fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         Spacer(Modifier.height(6.dp))
         Text(

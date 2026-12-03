@@ -1,8 +1,8 @@
-# Save Room: your guide
+# u got this!!!: your guide
 
 *A focus haven for you and your plushie squad.*
 
-Welcome to the Save Room. It's a cosy little base where your plushie squad helps you focus, keeps reels in check, and grows a garden while you work.
+Welcome to **u got this!!!**. Inside it is the Save Room: It's a cosy little base where your plushie squad helps you focus, keeps reels in check, and grows a garden while you work.
 
 ---
 

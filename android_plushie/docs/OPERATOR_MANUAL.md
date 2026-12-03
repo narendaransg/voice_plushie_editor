@@ -1,4 +1,6 @@
-# Save Room: operator manual
+# u got this!!!: operator manual
+
+The app is called **u got this!!!** on her phone. Inside it, the Save Room is the name of the base.
 
 Your step-by-step runbook for running the app: first-time setup, giving it to her, posters, updates, and what to do when something breaks. Mikasa has a copy of this as a scroll (`plushie`), so you can ask it, for example "how do I send a poster?".
 
