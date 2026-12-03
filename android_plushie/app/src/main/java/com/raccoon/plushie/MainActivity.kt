@@ -1187,6 +1187,15 @@ fun SaveRoomApp(
                                     ?.let { section = it }
                             },
                             onOpenTasks = { section = AppSection.TASKS },
+                            onDismissPoster = { p ->
+                                RemotePosterRepository.dismissPoster(context, p.posterId)
+                                activePoster = null
+                                scope.launch {
+                                    activePoster = RemotePosterRepository.fetchActivePoster(
+                                        context, UpdateChecker.installedVersionCode(context).toInt()
+                                    )
+                                }
+                            },
                             appUpdate = appUpdate,
                             onOpenUpdate = {
                                 appUpdate?.let { u ->
@@ -2178,6 +2187,7 @@ private fun MinimalHomeScreen(
     state: PlushieState,
     activePoster: SaveRoomPoster?,
     onPosterCta: (String) -> Unit = {},
+    onDismissPoster: (SaveRoomPoster) -> Unit = {},
     sensorStatus: String,
     lowLightNightOps: Boolean,
     remainingSeconds: Int,
@@ -2271,7 +2281,10 @@ private fun MinimalHomeScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18221D))) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(activePoster.badgeTag, color = Color(0xFFE5B54B), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(activePoster.badgeTag, color = Color(0xFFE5B54B), fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { onDismissPoster(activePoster) }) { Text("✕", color = Color(0xFF9BB5A8)) }
+                        }
                         Text(activePoster.title, color = Color(0xFFEAF3EE), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         Text(activePoster.message, color = Color(0xFFB5C7BE), fontSize = 12.sp)
                         if (activePoster.targetSection.isNotBlank() && activePoster.ctaLabel.isNotBlank()) {
