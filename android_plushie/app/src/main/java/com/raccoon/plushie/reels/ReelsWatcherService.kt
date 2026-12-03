@@ -15,17 +15,11 @@ import com.raccoon.plushie.data.PlushiePrefs
  */
 class ReelsWatcherService : AccessibilityService() {
     private val maxIndex = mutableMapOf<String, Int>()
-    private var probeWidened = false
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg != ReelsCounter.PKG_INSTAGRAM && pkg != ReelsCounter.PKG_YOUTUBE) return
-
-        // QA probe: temporarily listen to every event type so we can learn how Shorts behaves
-        val probing = ScrollProbe.isRunning(this)
-        if (probing != probeWidened) setProbeMode(probing)
-        if (probing) ScrollProbe.record(this, event)
 
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_SCROLLED) return
         val cls = event.className?.toString().orEmpty()
@@ -49,14 +43,6 @@ class ReelsWatcherService : AccessibilityService() {
         if (crossed) {
             TaskAlarmScheduler.showBreachNotification(this, "Daily Reels/Shorts cap (${next.dailyReelsCap}) exceeded!")
         }
-    }
-
-    private fun setProbeMode(on: Boolean) {
-        val info = serviceInfo ?: return
-        info.eventTypes = if (on) AccessibilityEvent.TYPES_ALL_MASK
-            else AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        serviceInfo = info
-        probeWidened = on
     }
 
     override fun onInterrupt() = Unit

@@ -152,8 +152,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
 
-// TEMP_TEST_FEATURE: Set ENABLE_QA_LAB = false and strip QA lab blocks once testing completes
-private const val ENABLE_QA_LAB = true
 
 private enum class AppSection(val title: String) {
     HOME("Save Room"),
@@ -167,8 +165,7 @@ private enum class AppSection(val title: String) {
     LEVELS("30-Lv Loop"),
     REELS_FRIENDS("Reels & Stats"),
     HISTORY("History"),
-    SETTINGS("Settings & Perms"),
-    LAB("QA Test Lab")
+    SETTINGS("Settings & Perms")
 }
 
 /** Short labels for the sub-tab pills inside a bottom tab. */
@@ -186,7 +183,6 @@ private val AppSection.shortLabel: String
         AppSection.MOTIVATION -> "Motivation"
         AppSection.REELS_FRIENDS -> "Stats"
         AppSection.SETTINGS -> "Settings"
-        AppSection.LAB -> "QA Lab"
     }
 
 /** Four bottom tabs, one job each. Every existing screen keeps working underneath. */
@@ -194,10 +190,9 @@ private enum class MainTab(val label: String, val icon: ImageVector, val section
     SAVE_ROOM("Save Room", Icons.Default.Home, listOf(AppSection.HOME)),
     SANCTUARY("Sanctuary", Icons.Default.Favorite, listOf(AppSection.SANCTUARY, AppSection.RE_VAULT, AppSection.MARKETPLACE)),
     ATTACHE("Attaché", Icons.Default.DateRange, listOf(AppSection.TASKS, AppSection.CALENDAR, AppSection.CHALLENGES)),
-    COMMS("Comms", Icons.Default.Notifications, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.LEVELS, AppSection.HISTORY, AppSection.SETTINGS, AppSection.LAB));
+    COMMS("Comms", Icons.Default.Notifications, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.LEVELS, AppSection.HISTORY, AppSection.SETTINGS));
 
-    fun visibleSections(): List<AppSection> =
-        if (ENABLE_QA_LAB) sections else sections.filterNot { it == AppSection.LAB }
+    fun visibleSections(): List<AppSection> = sections
 }
 
 private fun tabOf(section: AppSection): MainTab =
@@ -545,16 +540,12 @@ fun SaveRoomApp(
 
     var state by remember { mutableStateOf(ReelsCounter.rollover(PlushieStorage.load(context))) }
     var reelsWatcherOn by remember { mutableStateOf(ReelsCounter.watcherEnabled(context)) }
-    val visibleSections = remember {
-        if (ENABLE_QA_LAB) AppSection.entries else AppSection.entries.filterNot { it == AppSection.LAB }
-    }
     var section by remember { mutableStateOf(AppSection.HOME) }
 
     // Deep links: jump straight to the section a notification or poster asked for
     LaunchedEffect(deepLink) {
         val target = deepLink ?: return@LaunchedEffect
         AppSection.entries.firstOrNull { it.name == target.first }
-            ?.takeIf { it != AppSection.LAB || ENABLE_QA_LAB }
             ?.let { section = it }
         when (target.second) {
             "cure" -> snackbarHostState.showSnackbar("Use a Green Herb on the breach banner to cure it.")
@@ -673,18 +664,29 @@ fun SaveRoomApp(
                 .filter { it.isNotEmpty() }
                 .distinct()
         )
-        updateState { it.copy(isTimerRunning = startFocus, timerModeBreak = false) }
+        val now = System.currentTimeMillis()
+        updateState {
+            it.copy(
+                isTimerRunning = startFocus,
+                timerModeBreak = false,
+                targetEndTimeMs = if (startFocus) now + remainingSeconds * 1000L else 0L,
+                activeSessionMinutes = sessionMinutes
+            )
+        }
         if (startFocus && !hasUsageAccess(context)) {
             context.startActivity(
                 Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
             return
         }
+        // When a block ends the service keeps running in watch mode (reels pill and friction card)
+        // if the needed permissions are there; otherwise it stops.
+        val keepWatching = !startFocus && hasUsageAccess(context) && Settings.canDrawOverlays(context)
         val intent = Intent(context, ContainmentService::class.java).apply {
-            action = if (startFocus) ContainmentService.ACTION_START_LOCK else ContainmentService.ACTION_STOP_LOCK
-            if (startFocus) putStringArrayListExtra(ContainmentService.EXTRA_BLOCKED_PKGS, targets)
+            action = if (startFocus || keepWatching) ContainmentService.ACTION_START_LOCK else ContainmentService.ACTION_STOP_LOCK
+            if (startFocus || keepWatching) putStringArrayListExtra(ContainmentService.EXTRA_BLOCKED_PKGS, targets)
         }
-        context.startService(intent)
+        runCatching { context.startService(intent) }
     }
 
     LaunchedEffect(Unit) {
@@ -933,7 +935,7 @@ fun SaveRoomApp(
             val chocs = if (streakCount == 5 && countsForStreak)
                 s.darkChocInventory.toMutableMap().apply { put("choc_70", (get("choc_70") ?: 0) + 1) }
             else s.darkChocInventory
-            s.copy(
+            ReelsCounter.recordFocusDay(s, todayDayOfMonth()).copy(
                 focusPoints = (s.focusPoints + earned + if (streakCount == 7 && countsForStreak) 150 else 0).coerceAtLeast(0),
                 greenHerbsCount = s.greenHerbsCount + if (streakCount == 5 && countsForStreak) 2 else 0,
                 darkChocInventory = chocs,
@@ -942,7 +944,6 @@ fun SaveRoomApp(
                 doubleXpArmed = false,
                 latestUnlockTip = streakMsg ?: s.latestUnlockTip,
                 completedFocusSessions = s.completedFocusSessions + 1,
-                activeCalendarDays = s.activeCalendarDays + todayDayOfMonth(),
                 lastSessionTickMs = now,
                 levelFocusDone = true,
                 gardenPlots9 = nextGrid,
@@ -980,11 +981,30 @@ fun SaveRoomApp(
         }
     }
 
+    // If Android closed the app during a block, pick the block back up (or finish it if time ran out)
+    LaunchedEffect(Unit) {
+        if (state.isTimerRunning && state.targetEndTimeMs > 0L && !timerRunning) {
+            sessionMinutes = state.activeSessionMinutes
+            val left = ((state.targetEndTimeMs - System.currentTimeMillis()) / 1000L).toInt()
+            if (left > 0) {
+                remainingSeconds = left
+                timerRunning = true
+            } else {
+                remainingSeconds = state.focusMinutes * 60
+                syncContainmentLock(false)
+                completeFocusSession(sessionMinutes)
+                sessionMinutes = state.focusMinutes
+            }
+        }
+    }
+
     LaunchedEffect(timerRunning) {
         while (timerRunning) {
             delay(1000L)
-            if (remainingSeconds > 1) {
-                remainingSeconds -= 1
+            val end = state.targetEndTimeMs
+            val left = if (end > 0L) ((end - System.currentTimeMillis() + 999L) / 1000L).toInt() else remainingSeconds - 1
+            if (left > 0) {
+                remainingSeconds = left
             } else {
                 timerRunning = false
                 val done = sessionMinutes
@@ -1145,7 +1165,6 @@ fun SaveRoomApp(
                             activePoster = activePoster,
                             onPosterCta = { name ->
                                 AppSection.entries.firstOrNull { it.name == name }
-                                    ?.takeIf { it != AppSection.LAB }
                                     ?.let { section = it }
                             },
                             onOpenTasks = { section = AppSection.TASKS },
@@ -1768,39 +1787,28 @@ fun SaveRoomApp(
                                 )
                             },
                             onLogReel = { delta ->
-                                val nextCount = (state.dailyReelsWatched + delta).coerceAtLeast(0)
-                                val overCap = nextCount > state.dailyReelsCap
-                                if (overCap && delta > 0) {
+                                val (next, crossed) = ReelsCounter.add(state, "", delta.coerceAtLeast(0))
+                                if (crossed) {
                                     soundEffects.playBreachAlarm()
-                                    TaskAlarmScheduler.showBreachNotification(context, "Reels/Shorts cap exceeded ($nextCount/${state.dailyReelsCap})")
+                                    TaskAlarmScheduler.showBreachNotification(context, "Reels/Shorts cap exceeded (${next.dailyReelsWatched}/${next.dailyReelsCap})")
                                 } else {
                                     soundEffects.playUiTap()
                                 }
-                                updateState { s ->
-                                    val nextDay = s.reelsDaySeries.toMutableList().apply {
-                                        if (isNotEmpty()) this[lastIndex] = nextCount
-                                    }
-                                    s.copy(
-                                        dailyReelsWatched = nextCount,
-                                        reelsDaySeries = nextDay,
-                                        breachAlertActive = overCap,
-                                        breachActive = overCap
-                                    )
-                                }
+                                updateState { next }
                             },
                             onResetReels = {
-                                soundEffects.playHerbChime()
-                                TaskAlarmScheduler.cancelBreachNotification(context)
+                                soundEffects.playUiTap()
                                 updateState { s ->
                                     val nextDay = s.reelsDaySeries.toMutableList().apply {
                                         if (isNotEmpty()) this[lastIndex] = 0
                                     }
+                                    // Resets today's count only. A breach still needs a herb or spray.
                                     s.copy(
                                         dailyReelsWatched = 0,
+                                        instaReelsToday = 0,
+                                        ytShortsToday = 0,
                                         estimatedSessionReels = 0,
-                                        reelsDaySeries = nextDay,
-                                        breachAlertActive = false,
-                                        breachActive = false
+                                        reelsDaySeries = nextDay
                                     )
                                 }
                             },
@@ -1875,10 +1883,6 @@ fun SaveRoomApp(
                                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
                             },
-                            onStartContainment = {
-                                syncContainmentLock(true)
-                                triggerInkRibbonLedger()
-                            },
                             onSaveBackup = { email ->
                                 updateState { it.copy(linkedGmail = email.trim()) }
                                 triggerInkRibbonLedger()
@@ -1887,130 +1891,6 @@ fun SaveRoomApp(
                             onExportBackup = { backupExporter.launch(SaveRoomBackup.suggestedFileName()) },
                             onImportBackup = { backupRestorer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
                         )
-
-                        AppSection.LAB -> {
-                            // TEMP_TEST_FEATURE: Remove AppSection.LAB branch after QA testing
-                            QaTimeLabScreen(
-                                state = state,
-                                onFastForwardHours = { hrs ->
-                                    val shiftMs = hrs.toLong() * 3_600_000L
-                                    updateState { cur ->
-                                        cur.copy(
-                                            lastSessionTickMs = if (cur.lastSessionTickMs > 0L) cur.lastSessionTickMs - shiftMs else System.currentTimeMillis() - shiftMs,
-                                            focusPoints = (cur.focusPoints + (hrs * 5)).coerceAtLeast(0)
-                                        )
-                                    }
-                                    soundEffects.playTreeGrow()
-                                },
-                                onTriggerBreach = {
-                                    updateState { it.copy(breachAlertActive = true, breachActive = true, infectedUntilMs = System.currentTimeMillis() + 120_000L) }
-                                    TaskAlarmScheduler.showBreachNotification(context, "QA Simulated Biohazard Breach")
-                                    soundEffects.playBreachAlarm()
-                                },
-                                onCureBreach = {
-                                    TaskAlarmScheduler.cancelBreachNotification(context)
-                                    updateState { it.copy(breachAlertActive = false, breachActive = false, infectedUntilMs = 0L) }
-                                    soundEffects.playHerbChime()
-                                },
-                                onSqueezePet = {
-                                    squeezeScale = 0.84f
-                                    updateState { it.copy(squeezeCount = it.squeezeCount + 1, focusPoints = it.focusPoints + 5) }
-                                    soundEffects.playPetSqueeze()
-                                },
-                                onPlayBreachSound = {
-                                    soundEffects.playBreachAlarm()
-                                },
-                                onStepLevel = { delta ->
-                                    soundEffects.playLevelUp()
-                                    updateState { cur ->
-                                        val nextLv = (cur.sanctuaryLevel + delta).coerceAtLeast(1)
-                                        val nextCycle = ProgressionCatalog.prestigeCycle(nextLv)
-                                        cur.copy(
-                                            sanctuaryLevel = nextLv,
-                                            reVaultCycleIndex = nextCycle,
-                                            reVaultClaimsInCycle = if (nextCycle != cur.reVaultCycleIndex) emptyMap() else cur.reVaultClaimsInCycle,
-                                            focusPoints = (cur.focusPoints + (delta * 80)).coerceAtLeast(0)
-                                        )
-                                    }
-                                },
-                                onStepMission = {
-                                    triggerInkRibbonLedger()
-                                    updateState { cur ->
-                                        when {
-                                            !cur.levelFocusDone -> cur.copy(levelFocusDone = true)
-                                            !cur.levelOutdoorDone -> cur.copy(levelOutdoorDone = true)
-                                            else -> cur.copy(
-                                                sanctuaryLevel = cur.sanctuaryLevel + 1,
-                                                focusPoints = cur.focusPoints + 100,
-                                                levelFocusDone = false,
-                                                levelOutdoorDone = false
-                                            )
-                                        }
-                                    }
-                                },
-                                onAdvancePetStage = {
-                                    soundEffects.playHerbChime()
-                                    updateState { cur ->
-                                        val pet = ProgressionCatalog.allPets.firstOrNull { it.id == cur.activePetId } ?: ProgressionCatalog.allPets.first()
-                                        val nextStage = (cur.petGrowthStage(pet) % 3) + 1
-                                        cur.copy(petStageOverride = cur.petStageOverride + (pet.id to nextStage))
-                                    }
-                                },
-                                onAdvanceTreeStage = {
-                                    soundEffects.playTreeGrow()
-                                    val idx = state.selectedGardenIndex.coerceIn(0, 8)
-                                    updateState { cur ->
-                                        val nextGrid = cur.gardenPlots9.mapIndexed { i, p ->
-                                            if (i == idx) {
-                                                val sp = p.species ?: cur.selectedForestSpecies
-                                                val nextSt = if (p.species == null) 1 else ((p.stage % 4) + 1)
-                                                p.copy(species = sp, sessionsCompleted = (nextSt - 1) * 2, stageOverride = nextSt)
-                                            } else p
-                                        }
-                                        cur.copy(gardenPlots9 = nextGrid)
-                                    }
-                                },
-                                onFillGarden = {
-                                    soundEffects.playTreeGrow()
-                                    updateState { cur ->
-                                        val filled = (0 until 9).map { idx ->
-                                            val sp = TreeSpecies.entries[idx % TreeSpecies.entries.size]
-                                            ForestPlot("qa-g-$idx", sp, sessionsCompleted = 6, stageOverride = 4)
-                                        }
-                                        cur.copy(gardenPlots9 = filled)
-                                    }
-                                },
-                                onPreviewAdminBanner = {
-                                    soundEffects.playTypewriterSave()
-                                    activePoster = SaveRoomPoster(
-                                        posterId = "qa-preview-${System.currentTimeMillis()}",
-                                        title = "SAVE ROOM DISPATCH • TEST BANNER",
-                                        message = "Verified admin dispatch preview active on Save Room Home.",
-                                        badgeTag = "ADMIN PREVIEW"
-                                    )
-                                    section = AppSection.HOME
-                                },
-                                onTestReelsPill = {
-                                    if (Settings.canDrawOverlays(context)) {
-                                        context.startService(
-                                            Intent(context, ContainmentService::class.java).apply {
-                                                action = ContainmentService.ACTION_SHOW_REELS_PILL
-                                            }
-                                        )
-                                    } else {
-                                        scope.launch { snackbarHostState.showSnackbar("Grant Display Over Other Apps first") }
-                                    }
-                                },
-                                onResetFreshState = {
-                                    soundEffects.playUiTap()
-                                    TaskAlarmScheduler.cancelBreachNotification(context)
-                                    val fresh = PlushieState(doorUnlocked = true, lastSessionTickMs = System.currentTimeMillis())
-                                    state = fresh
-                                    PlushieStorage.save(context, fresh)
-                                    scope.launch { snackbarHostState.showSnackbar("Reset to fresh Lv.1 Save Room") }
-                                }
-                            )
-                        }
                     }
 
                     if (inkStampVisible) {
@@ -2073,7 +1953,7 @@ private fun EntryGateScreen(
         Text("SAVE ROOM GATEKEEPER", color = Color(0xFF39D98A), fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Enter operator ID & any dummy keycode to unseal Save Room.",
+            "Enter your name and any keycode to unseal the Save Room.",
             color = Color(0xFFB5C7BE),
             fontSize = 14.sp
         )
@@ -2089,7 +1969,7 @@ private fun EntryGateScreen(
         OutlinedTextField(
             value = passcode,
             onValueChange = onPasscodeChange,
-            label = { Text("Dummy Passcode (any entry)", maxLines = 1, softWrap = false) },
+            label = { Text("Keycode (anything works)", maxLines = 1, softWrap = false) },
             visualTransformation = PasswordVisualTransformation(),
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
@@ -2110,13 +1990,18 @@ private fun StreakCalendarCard(state: PlushieState) {
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Streak Calendar • ${state.focusStreakDays}d Active", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                Text(if (state.focusStreakDays > 0) "Focus streak • ${state.focusStreakDays} day${if (state.focusStreakDays == 1) "" else "s"}" else "Focus streak • start today", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                 Text("Day $today", color = Color(0xFF39D98A), fontSize = 12.sp, maxLines = 1, softWrap = false)
             }
-            for (week in 0 until 4) {
+            val daysInMonth = Calendar.getInstance().getActualMaximum(Calendar.DAY_OF_MONTH)
+            for (week in 0 until (daysInMonth + 6) / 7) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
                     for (d in 1..7) {
                         val dayNum = week * 7 + d
+                        if (dayNum > daysInMonth) {
+                            Spacer(Modifier.weight(1f))
+                            continue
+                        }
                         val checked = dayNum in state.activeCalendarDays
                         val isToday = dayNum == today
                         Box(
@@ -3665,7 +3550,7 @@ private fun ReelsAnalyticsScreen(
                         maxLines = 1,
                         softWrap = false
                     )
-                    Text(
+                    if (!watcherOn) Text(
                         text = "Scroll-estimated Reels/Shorts: ${state.estimatedSessionReels} (${state.scrollsPerReel} scrolls ≈ 1 Reel)",
                         color = Color(0xFFB5C7BE),
                         fontSize = 12.sp,
@@ -3682,7 +3567,7 @@ private fun ReelsAnalyticsScreen(
                         OutlinedButton(onClick = { onChangeCap(-5) }) { Text("-5", maxLines = 1, softWrap = false) }
                         OutlinedButton(onClick = { onChangeCap(5) }) { Text("+5", maxLines = 1, softWrap = false) }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (!watcherOn) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Scrolls/Reel:", color = Color(0xFFB5C7BE), maxLines = 1, softWrap = false)
                         OutlinedButton(onClick = { onChangeScrollRatio(-1) }) { Text("-1", maxLines = 1, softWrap = false) }
                         OutlinedButton(onClick = { onChangeScrollRatio(1) }) { Text("+1", maxLines = 1, softWrap = false) }
@@ -3785,164 +3670,6 @@ private fun HistoryScreen(
     }
 }
 
-// TEMP_TEST_FEATURE: reel-counter calibration. Records scroll details only, never screen content.
-@Composable
-private fun ScrollProbeCard() {
-    val context = LocalContext.current
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    var running by remember { mutableStateOf(com.raccoon.plushie.reels.ScrollProbe.isRunning(context)) }
-    var results by remember { mutableStateOf(com.raccoon.plushie.reels.ScrollProbe.results(context)) }
-    LaunchedEffect(running) {
-        while (running) {
-            delay(1000L)
-            running = com.raccoon.plushie.reels.ScrollProbe.isRunning(context)
-        }
-        results = com.raccoon.plushie.reels.ScrollProbe.results(context)
-    }
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("TEMP QA — REEL COUNTER SCROLL PROBE", fontWeight = FontWeight.Bold, color = Color(0xFF93C5FD), maxLines = 1, softWrap = false)
-            Text(
-                "Needs the reel counter switched on. Tap Start, then within 60 s: swipe 5 Instagram reels, scroll the IG feed a little, watch 3 YouTube Shorts. Come back and tap Copy.",
-                color = Color(0xFFB5C7BE),
-                fontSize = 11.sp
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = { com.raccoon.plushie.reels.ScrollProbe.start(context); running = true },
-                    enabled = !running,
-                    modifier = Modifier.weight(1f)
-                ) { Text(if (running) "Recording…" else "Start 60 s", maxLines = 1) }
-                OutlinedButton(
-                    onClick = {
-                        results = com.raccoon.plushie.reels.ScrollProbe.results(context)
-                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(results))
-                        android.widget.Toast.makeText(context, "Copied ${results.lines().size} lines", android.widget.Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.weight(1f)
-                ) { Text("Copy results", maxLines = 1) }
-            }
-            if (results.isNotBlank()) {
-                Text(results.lines().takeLast(12).joinToString("\n"), color = Color(0xFF9BB5A8), fontSize = 10.sp)
-            }
-        }
-    }
-}
-
-// TEMP_TEST_FEATURE: Remove QaTimeLabScreen & AppSection.LAB after testing completes
-@Composable
-private fun QaTimeLabScreen(
-    state: PlushieState,
-    onFastForwardHours: (Int) -> Unit,
-    onTriggerBreach: () -> Unit,
-    onCureBreach: () -> Unit,
-    onSqueezePet: () -> Unit,
-    onPlayBreachSound: () -> Unit,
-    onStepLevel: (Int) -> Unit,
-    onStepMission: () -> Unit,
-    onAdvancePetStage: () -> Unit,
-    onAdvanceTreeStage: () -> Unit,
-    onFillGarden: () -> Unit,
-    onPreviewAdminBanner: () -> Unit,
-    onTestReelsPill: () -> Unit,
-    onResetFreshState: () -> Unit
-) {
-    val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId } ?: ProgressionCatalog.allPets.first()
-    val activePlot = state.selectedPlot
-
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item { ScrollProbeCard() }
-
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("TEMP QA — 30-LV LOOP & MISSIONS", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
-                    Text(
-                        "Lv.${state.sanctuaryLevel} • Overclock=${state.isMultiPropOverclock} • Focus=${state.levelFocusDone} • Outdoor=${state.levelOutdoorDone}",
-                        color = Color(0xFFEAF3EE),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onStepLevel(1) }, modifier = Modifier.weight(1f)) {
-                            Text("Next Lv (+1)", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onStepMission, modifier = Modifier.weight(1f)) {
-                            Text("Step Mission", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { onStepLevel(30) }, modifier = Modifier.weight(1f)) {
-                            Text("Jump +30 Lv", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = { onFastForwardHours(12) }, modifier = Modifier.weight(1f)) {
-                            Text("+12h Time", maxLines = 1, softWrap = false)
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("TEMP QA — PETS, 3x3 GARDEN & METALLIC SFX", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), maxLines = 1, softWrap = false)
-                    Text(
-                        "${activePet.name} St.${state.petGrowthStage(activePet)}/3 • Plot #${state.selectedGardenIndex + 1} St.${activePlot.stage}/4 • Mature ${state.maturePlotCount}/9",
-                        color = Color(0xFFB5C7BE),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onAdvancePetStage, modifier = Modifier.weight(1f)) {
-                            Text("Grow Pet", maxLines = 1, softWrap = false)
-                        }
-                        Button(onClick = onAdvanceTreeStage, modifier = Modifier.weight(1f)) {
-                            Text("Grow Tree", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onFillGarden, modifier = Modifier.weight(1f)) {
-                            Text("Fill 3x3", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onSqueezePet, modifier = Modifier.weight(1f)) {
-                            Text("Squeeze", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onTriggerBreach, modifier = Modifier.weight(1f)) {
-                            Text("Breach", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onCureBreach, modifier = Modifier.weight(1f)) {
-                            Text("Clear Breach", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onPreviewAdminBanner, modifier = Modifier.weight(1f)) {
-                            Text("Test Banner", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onTestReelsPill, modifier = Modifier.weight(1f)) {
-                            Text("Test Reels Pill", maxLines = 1, softWrap = false)
-                        }
-                    }
-                    OutlinedButton(onClick = onPlayBreachSound, modifier = Modifier.fillMaxWidth()) {
-                        Text("Test Metallic RE Breach SFX", maxLines = 1, softWrap = false)
-                    }
-                    OutlinedButton(onClick = onResetFreshState, modifier = Modifier.fillMaxWidth()) {
-                        Text("Reset to Fresh Lv.1 State", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 private fun SettingsAndPermissionsScreen(
     state: PlushieState,
@@ -3959,7 +3686,6 @@ private fun SettingsAndPermissionsScreen(
     onOpenAppSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
-    onStartContainment: () -> Unit,
     onSaveBackup: (String) -> Unit,
     onExportBackup: () -> Unit = {},
     onImportBackup: () -> Unit = {}
@@ -3994,9 +3720,6 @@ private fun SettingsAndPermissionsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onTestSound, modifier = Modifier.weight(1f)) {
                             Text("Test Sound", maxLines = 1, softWrap = false)
-                        }
-                        OutlinedButton(onClick = onStartContainment, modifier = Modifier.weight(1f)) {
-                            Text("Arm Watcher", maxLines = 1, softWrap = false)
                         }
                     }
                     OutlinedButton(onClick = onReopenGuide, modifier = Modifier.fillMaxWidth()) {
