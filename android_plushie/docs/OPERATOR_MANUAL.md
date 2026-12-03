@@ -92,7 +92,7 @@ Use **USB and adb** for the first install. It's the cleanest way, and it avoids 
 3. **WSL:**
    - `adb devices`. Tap **Allow** on her phone.
    - `adb install ~/voice_plushie_editor/release/SaveRoom-1.0.apk`
-4. **Optional:** turn USB debugging off again. Updates don't need it.
+4. **Keep USB debugging on.** Updates are installed the same way (Part D). It's only reachable over a cable you plug in and she approves.
 5. **Walk her through setup:**
    - the gate (her name, any keycode);
    - the permissions: notifications, usage access, display over other apps;
@@ -119,26 +119,29 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 ---
 
 ## Part D: making and shipping an update
+
+**Why updates go over USB.** Google Play Protect automatically blocks installing apps from a browser or another app when they use accessibility or a notification listener, because those permissions are often abused for fraud. Ours uses both: the reel counter and the music controls. adb over USB isn't affected. So the phone can learn about an update remotely, but installing always happens from the laptop.
+
 1. **Make the change:** yourself, or with Claude or Mikasa helping. Work as patches.
-2. **Test with a debug build** on your phone: `./gradlew clean && plushie build`. Test everything the change touches.
-3. **Commit:** `git add -A && git commit -m "..." && git push`
-4. **Release:** `tools/release.sh 1.1 "One line: what's new"`, then the 3 publish steps it prints.
-5. **Check:** open the app on a phone that has 1.0. The **Update available** card should appear.
-6. **What she does:**
-   1. She taps **Download update**. The app downloads it itself and shows a percentage.
-   2. Android's installer opens. She taps **Install**.
-   3. The first time only, Android asks her to allow "Install unknown apps" for **u got this!!!**. She allows it, comes back, and taps **Install update**.
+2. **Test with a debug build** on your phone: `./gradlew clean && plushie build`.
+3. **Commit:** `git add -A && git commit -m '...' && git push`
+4. **Release:** `tools/release.sh 1.1 'One line: what is new'`, then its publish steps:
+   1. push the code and tag;
+   2. create the GitHub release with `SaveRoom.apk` and check it says **Latest**;
+   3. push `version.json`.
 
-   Her progress stays. If the download fails, the card offers "Download in browser instead".
+   Her app then shows **"Update 1.1 is ready"** on home, so she knows to bring her phone over.
+5. **Install on her phone:** connect USB (Part B, steps 1–3; USB debugging stays on), then:
+   ```bash
+   cd ~/voice_plushie_editor/android_plushie && tools/update_phone.sh
+   ```
+   It installs the newest release in place, so her progress stays. The card disappears when she opens the app.
 
-**Version names:**
-- `1.1`, `1.2` … for features;
-- `1.1.1` for small fixes;
-- `2.0` for big changes.
-
-The script bumps the internal number (`versionCode`) by itself.
+**Version names:** `1.1`, `1.2` … for features; `1.1.1` for fixes; `2.0` for big changes. The script bumps the internal number (`versionCode`) by itself.
 
 **Never** change `applicationId` (`com.raccoon.plushie`), and never sign with a different key. Either one breaks updates.
+
+**Optional: appeal.** If you want browser updates to work one day, you can file a Play Protect appeal explaining the app is a personal focus app and why it uses accessibility (counting reels, with no screen content) and notification access (music controls only). If it's accepted, browser installs would stop being blocked. No code change is needed.
 
 ---
 
@@ -152,9 +155,9 @@ The script bumps the internal number (`versionCode`) by itself.
 | Reel counter stops counting | Phone Settings → Accessibility → Save Room reel counter → off, then on. Allow background running in Battery settings. |
 | "Restricted setting" when enabling the counter | App info → ⋮ (top right) → Allow restricted settings |
 | Poster doesn't appear | Check the raw URL in a browser, wait 5 minutes, then close and reopen the app. Check `--days` hasn't expired it. |
-| Update card says "Already up to date" | `version_code` in version.json went up but the APK on the release is the old one. Re-upload the new `SaveRoom.apk`. |
-| No update card | `version_code` in `version.json` must be **higher** than the installed one, and `apk_url` must point to `save-room-feed/releases/...` |
+| No "update is ready" card | `version_code` in `version.json` must be **higher** than the installed one, and `apk_url` must point to `save-room-feed/releases/...` |
 | Update won't install ("App not installed") | It was signed with a different key, or the APK is a debug build. Always use `tools/release.sh`. |
+| "Harmful app blocked" / Play Protect blocks the install | Expected when installing from a browser or file. Install over USB: `tools/update_phone.sh` |
 | Release build crashes but debug works | Code shrinking removed something. Add a `-keep` rule in `app/proguard-saveroom.pro`. |
 | A sprite shows as "St.1" or "BREACH" text | A drawable is missing or misnamed. Names must be `[a-z0-9_]`. See HANDOFF "Gotchas". |
 | Terminal stuck at `dquote>` after a command with `!` | zsh treats `!!` as "repeat last command". Press Ctrl+C, use single quotes, or add `setopt NO_BANG_HIST` to `~/.zshrc` once |
@@ -178,7 +181,7 @@ The script bumps the internal number (`versionCode`) by itself.
 |---|---|
 | App code | `~/voice_plushie_editor/android_plushie` (GitHub: voice_plushie_editor, private) |
 | Docs | `android_plushie/docs/`: OPERATOR_MANUAL (this), HANDOFF, USER_GUIDE, POSTERS, RELEASING, EASTER_EGGS_SPOILERS |
-| Tools | `android_plushie/tools/`: release.sh, make_poster.py, shrink_drawables.py, feed-template/ |
+| Tools | `android_plushie/tools/`: release.sh, update_phone.sh, make_poster.py, shrink_drawables.py, feed-template/ |
 | Signed APKs | `~/voice_plushie_editor/release/` |
 | Signing key | `~/.android-keys/saveroom.jks`, with a backup on the E: drive. The password is in Google Password Manager. |
 | Poster and update feed | `~/save-room-feed` (GitHub: save-room-feed, **public**) |

@@ -108,10 +108,7 @@ Everything stays on your phone. The app only goes online to check for posters an
 - **Backup:**
   - Settings → **Save backup file** stores all your progress in a file you choose: your phone or Google Drive. Do it now and then.
   - **Restore** brings a backup back. It asks first.
-- **Updates:** when a new version is out, an **Update available** card appears on the home screen.
-  1. Tap **Download update** and wait for the percentage to finish.
-  2. Android's installer opens. Tap **Install**. Your progress stays.
-  3. The first time only, Android asks you to allow "Install unknown apps" for this app. Allow it, come back, and tap **Install update**.
+- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Bring your phone over and it gets installed with a cable in a minute. Your progress stays. (Android doesn't allow this app to update from the browser, because of the reel counter and music controls.)
 
 ## 11. Secrets 🔍
 

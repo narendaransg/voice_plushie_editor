@@ -25,7 +25,7 @@ android_plushie/
     music/MusicDeck.kt, MediaListener.kt   Media-session controls (notification access; notifications ignored).
     alarm/TaskAlarmScheduler.kt, TimePickers.kt  Alarms, calendar inserts, breach notifications.
     poster/RemotePosterRepository.kt  Poster feed (FEED_BASE), cache, offline spotlights.
-    update/UpdateChecker.kt  Reads version.json; home shows the update card.
+    update/UpdateChecker.kt  Reads version.json; home shows an "update is ready" reminder (installs go over USB).
     nav/DeepLinks.kt         Notification → section deep links.
   app/src/main/res/drawable/ WebP sprites (≤512 px short side). Names must be [a-z0-9_].
   docs/                      This file, USER_GUIDE, POSTERS, RELEASING, EASTER_EGGS_SPOILERS.
@@ -77,6 +77,7 @@ android_plushie/
 ## Gotchas learned the hard way
 - **Accessibility on OPPO/ColorOS:** the phone may switch the reel counter off after a reinstall, or kill it in the background. Users must allow background running.
 - **Android 13+:** sideloaded APKs get "Restricted setting" for accessibility. adb installs avoid it. Otherwise: App info → ⋮ → Allow restricted settings.
+- **Play Protect blocks sideloaded installs** of apps using accessibility or a notification listener (fraud rule). Browser and in-app installs of this app fail; adb installs work. So updates are announced remotely and installed over USB (`tools/update_phone.sh`).
 - **YouTube Shorts** sends no usable accessibility events, so Shorts are counted manually with the pill's +1. Probing showed only content-change noise.
 - **Drawables are found by name at runtime** (`getIdentifier`). Don't enable `shrinkResources`, or sprites will vanish.
 - **Windows `*:Zone.Identifier` files** break the build. Delete them: `find . -name '*:Zone.Identifier' -delete`.

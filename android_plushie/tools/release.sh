@@ -78,6 +78,7 @@ Done. Nothing has been published yet. To ship v$VER:
       -> Publish release
  3. ONLY after step 2 shows "Latest" on the releases page, tell phones about it:
                            cd $FEED_DIR && git add version.json && git commit -m "Release $VER" && git push
-
-Her app shows "Update available" the next time it opens.
+    (her app then shows an "update is ready" reminder)
+ 4. Install on a phone over USB (Play Protect blocks browser installs of this app):
+                           tools/update_phone.sh $VER
 NEXTSTEPS

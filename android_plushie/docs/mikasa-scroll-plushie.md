@@ -14,6 +14,7 @@ description: How to run the Save Room Android app (com.raccoon.plushie): posters
   1. push the code and tag;
   2. create a GitHub Release in save-room-feed with `SaveRoom.apk` attached;
   3. push `version.json`.
+- **Install an update on her phone:** USB attach, then `tools/update_phone.sh`. Browser installs are blocked by Play Protect.
 - **First install on her phone:** `adb install ~/voice_plushie_editor/release/SaveRoom-1.0.apk`, over USB with USB debugging on.
 
 ## Rules

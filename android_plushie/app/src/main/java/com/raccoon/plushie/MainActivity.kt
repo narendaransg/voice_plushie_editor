@@ -121,7 +121,6 @@ import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.data.EasterEggClues
 import com.raccoon.plushie.update.AppUpdate
 import com.raccoon.plushie.update.UpdateChecker
-import com.raccoon.plushie.update.UpdateInstaller
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import com.raccoon.plushie.audio.SaveRoomSoundEffects
@@ -845,10 +844,6 @@ fun SaveRoomApp(
     }
 
     var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
-    // null = idle; 0..100 = downloading; 101 = ready to install; -1 = failed
-    var updateProgress by remember { mutableStateOf<Int?>(null) }
-    var updateFile by remember { mutableStateOf<java.io.File?>(null) }
-    var updateError by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         activePoster = RemotePosterRepository.fetchActivePoster(context, UpdateChecker.installedVersionCode(context).toInt())
         appUpdate = UpdateChecker.check(context)
@@ -1202,42 +1197,6 @@ fun SaveRoomApp(
                                 }
                             },
                             appUpdate = appUpdate,
-                            updateProgress = updateProgress,
-                            updateError = updateError,
-                            onOpenUpdate = {
-                                val u = appUpdate
-                                val ready = updateFile
-                                when {
-                                    u == null -> Unit
-                                    ready != null && ready.exists() -> {
-                                        if (UpdateInstaller.ensureInstallAllowed(context)) UpdateInstaller.openInstaller(context, ready)
-                                        else scope.launch { snackbarHostState.showSnackbar("Allow \"Install unknown apps\" for this app, then come back and tap Install.") }
-                                    }
-                                    updateProgress in 0..100 -> Unit   // already downloading
-                                    else -> scope.launch {
-                                        updateError = ""
-                                        updateProgress = 0
-                                        runCatching { UpdateInstaller.download(context, u.apkUrl) { updateProgress = it } }
-                                            .onSuccess { f ->
-                                                updateFile = f
-                                                updateProgress = 101
-                                                if (UpdateInstaller.ensureInstallAllowed(context)) UpdateInstaller.openInstaller(context, f)
-                                                else snackbarHostState.showSnackbar("Allow \"Install unknown apps\" for this app, then come back and tap Install.")
-                                            }
-                                            .onFailure { e ->
-                                                updateProgress = -1
-                                                updateError = e.message ?: "Download failed"
-                                            }
-                                    }
-                                }
-                            },
-                            onOpenUpdateInBrowser = {
-                                appUpdate?.let { u ->
-                                    runCatching {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                                    }
-                                }
-                            },
                             sensorStatus = sensorStatus,
                             lowLightNightOps = lowLightNightOps,
                             remainingSeconds = remainingSeconds,
@@ -2244,10 +2203,6 @@ private fun MinimalHomeScreen(
     onSetFocusMinutes: (Int) -> Unit = {},
     onUseBeacon: () -> Unit = {},
     appUpdate: AppUpdate? = null,
-    onOpenUpdate: () -> Unit = {},
-    updateProgress: Int? = null,
-    updateError: String = "",
-    onOpenUpdateInBrowser: () -> Unit = {},
     showPetCard: Boolean = false
 ) {
     val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
@@ -2286,28 +2241,13 @@ private fun MinimalHomeScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF14233A))) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("UPDATE ${appUpdate.versionName} AVAILABLE", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        Text("UPDATE ${appUpdate.versionName} IS READY", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         if (appUpdate.notes.isNotBlank()) Text(appUpdate.notes, color = Color(0xFFEAF3EE), fontSize = 12.sp)
-                        Text("Your progress stays. Save a backup first if you like (Settings → Backup).", color = Color(0xFF9BB5A8), fontSize = 11.sp)
-                        Button(
-                            onClick = onOpenUpdate,
-                            enabled = updateProgress == null || updateProgress < 0 || updateProgress == 101,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                when {
-                                    updateProgress == null -> "Download update"
-                                    updateProgress in 0..100 -> "Downloading… $updateProgress%"
-                                    updateProgress == 101 -> "Install update"
-                                    else -> "Try again"
-                                },
-                                maxLines = 1, softWrap = false
-                            )
-                        }
-                        if (updateProgress == -1) {
-                            Text("Couldn't download: $updateError", color = Color(0xFFFF7A88), fontSize = 11.sp)
-                            TextButton(onClick = onOpenUpdateInBrowser) { Text("Download in browser instead") }
-                        }
+                        Text(
+                            "Updates for this app are installed over USB from the laptop (Android blocks them from the browser because of the reel counter and music controls). Your progress stays.",
+                            color = Color(0xFF9BB5A8),
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }

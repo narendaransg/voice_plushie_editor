@@ -5,8 +5,8 @@ The step-by-step version, with first-time setup, is in `docs/OPERATOR_MANUAL.md`
 **How it works:**
 1. You build a signed APK and attach it to a GitHub Release in the public `save-room-feed` repo.
 2. You bump `version.json`.
-3. Next time she opens the app, an **Update available** card appears on home.
-4. She taps **Download update**, the browser downloads the APK, she taps *Install*, and her progress stays.
+3. Next time she opens the app, an **Update is ready** card appears on home.
+4. You install it over USB with `tools/update_phone.sh`, and her progress stays. Play Protect blocks browser installs of this app, because it uses accessibility and notification access.
 
 **Every update must be signed with the same key as the version already on her phone.** Android refuses the update otherwise, and she'd have to uninstall, losing local data unless she restores a backup. Keep the signing key safe and backed up.
 
@@ -38,15 +38,11 @@ tools/release.sh 1.1 "Friction card, music deck and a calmer home screen."
 
 It doesn't publish anything itself.
 
-**Test before telling her:**
-1. Install the previous version on your phone.
-2. Push `version.json`.
-3. Open the app: the card should appear.
-4. Download, install, and check your progress stayed.
+**Test before telling her:** install the previous version on your phone, push `version.json`, open the app (the card should appear), then run `tools/update_phone.sh` and check your progress stayed.
 
 ## First install on her phone
 Use adb over USB the first time. It avoids Android 13's "Restricted setting" for the reel counter:
 ```bash
 adb install release/SaveRoom-1.0.apk
 ```
-Later updates can come through the in-app card.
+Later updates go the same way: `tools/update_phone.sh`.
