@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shrink Save Room Plushie drawables: resize oversized PNGs and convert them to WebP.
+"""Shrink Save Room drawables: resize oversized PNGs and convert them to WebP.
 
 Usage:
   python3 shrink_drawables.py <res/drawable dir>            # dry run: shows what would change, writes nothing

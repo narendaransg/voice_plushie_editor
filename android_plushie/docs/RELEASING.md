@@ -1,5 +1,7 @@
 # Releasing an update to her phone
 
+The step-by-step version, with first-time setup, is in `docs/OPERATOR_MANUAL.md`. This page is the short reference.
+
 **How it works:**
 1. You build a signed APK and attach it to a GitHub Release in the public `save-room-feed` repo.
 2. You bump `version.json`.
@@ -18,7 +20,7 @@ chmod 600 ~/.android-keys/saveroom.jks
 ```
 - Back up `~/.android-keys/saveroom.jks` and its password, for example in Google Password Manager plus a copy on the E: drive.
 - **Never commit the key to git.**
-- The gradle signing setup reads the passwords from `~/.gradle/gradle.properties`. That file lives outside the repo and is created by `tools/release.sh` the first time.
+- Passwords are never stored anywhere. `tools/release.sh` asks for them each time and passes them to that one build only.
 
 ## Each release
 ```bash
@@ -29,9 +31,9 @@ tools/release.sh 1.1 "Friction card, music deck and a calmer home screen."
 1. Bumps `versionCode` and `versionName`.
 2. Runs a clean release build.
 3. Checks the APK is signed with your key.
-4. Copies it to `release/SaveRoomPlushie-1.1.apk`.
+4. Copies it to `release/SaveRoom-1.1.apk`.
 5. Prints the remaining steps:
-   - create a GitHub Release (tag `v1.1`) in `save-room-feed` and attach the APK named exactly `SaveRoomPlushie.apk`;
+   - create a GitHub Release (tag `v1.1`) in `save-room-feed` and attach the APK named exactly `SaveRoom.apk`;
    - update `version.json` (`version_code`, `version_name`, `notes`) and push.
 
 It doesn't publish anything itself.
@@ -45,6 +47,6 @@ It doesn't publish anything itself.
 ## First install on her phone
 Use adb over USB the first time. It avoids Android 13's "Restricted setting" for the reel counter:
 ```bash
-adb install release/SaveRoomPlushie-1.0.apk
+adb install release/SaveRoom-1.0.apk
 ```
 Later updates can come through the in-app card.

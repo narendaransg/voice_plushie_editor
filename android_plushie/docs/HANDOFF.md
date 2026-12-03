@@ -1,6 +1,6 @@
-# Save Room Plushie: developer handoff
+# Save Room: developer handoff
 
-Read this first when you, or an AI helper, pick the app up again.
+Read this first when you, or an AI helper, pick the app up again. For step-by-step operations (posters, releases, first install) see `OPERATOR_MANUAL.md`.
 
 ## What it is
 An Android focus and study companion built as a gift. It's a single-activity Jetpack Compose app (`com.raccoon.plushie`) with Resident Evil and Call of Duty flavour: focus blocks, pets, a 3×3 garden, a reels counter with a cap, posters, and easter eggs. Everything is stored on the phone; the only network use is the public poster/update feed.

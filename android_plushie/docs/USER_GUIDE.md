@@ -1,4 +1,6 @@
-# Save Room Plushie: your guide
+# Save Room: your guide
+
+*A focus haven for you and your plushie squad.*
 
 Welcome to the Save Room. It's a cosy little base where your plushie squad helps you focus, keeps reels in check, and grows a garden while you work.
 
@@ -77,7 +79,7 @@ A **breach** happens if you break focus during a block or go over your daily ree
 - **Daily cap:** set it with −5 / +5 on the Stats screen. When you open a reels app after reaching it, a pause card appears.
   - Breathe for 10 seconds.
   - Then choose **Back to Save Room** (your pet gets +3 bond, once a day) or **Open anyway** for 5 minutes.
-- **OPPO / Realme / OnePlus phones:** go to Settings → Battery → Save Room Plushie → allow background running. Otherwise the phone may switch the counter off.
+- **OPPO / Realme / OnePlus phones:** go to Settings → Battery → Save Room → allow background running. Otherwise the phone may switch the counter off.
 
 ## 8. Reminders and the Leon overlay
 

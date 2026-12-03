@@ -16,12 +16,30 @@ android {
         versionName = "0.1.0-save-room"
     }
 
+    // Release signing. The key file lives outside the repo (~/.android-keys/saveroom.jks).
+    // Passwords are never stored: tools/release.sh asks for them and passes them for one build only.
+    val storePass = providers.gradleProperty("saveroomStorePassword").orNull
+    signingConfigs {
+        create("release") {
+            storeFile = file(
+                providers.gradleProperty("saveroomStoreFile").orNull
+                    ?: "${System.getProperty("user.home")}/.android-keys/saveroom.jks"
+            )
+            storePassword = storePass
+            keyAlias = providers.gradleProperty("saveroomKeyAlias").orNull ?: "saveroom"
+            keyPassword = providers.gradleProperty("saveroomKeyPassword").orNull ?: storePass
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true          // drops unused library code (~26 MB -> ~12 MB)
+            isShrinkResources = false       // MUST stay off: sprites are looked up by name at runtime
+            if (storePass != null) signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro"
+                "proguard-rules.pro",
+                "proguard-saveroom.pro"
             )
         }
     }
