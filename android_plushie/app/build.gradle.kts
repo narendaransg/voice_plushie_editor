@@ -12,8 +12,8 @@ android {
         applicationId = "com.raccoon.plushie"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-save-room"
+        versionCode = 2
+        versionName = "1.0"
     }
 
     // Release signing. The key file lives outside the repo (~/.android-keys/saveroom.jks).
