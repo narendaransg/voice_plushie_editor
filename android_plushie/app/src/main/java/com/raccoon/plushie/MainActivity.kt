@@ -889,16 +889,28 @@ fun SaveRoomApp(
         if (enabled) context.startService(intent) else context.stopService(intent)
     }
 
-    fun completeFocusSession(minutes: Int) {
+    fun completeFocusSession(minutes: Int, countsForStreak: Boolean = true) {
         val habBonus = if (state.activeHabitatFor(state.activeBiome).affinityBuffText.contains("FP")) 5 else 0
         val propBonus = (if ("hourglass" in state.attachedPropIds) 10 else 0) +
             (if ("ribbon" in state.attachedPropIds) 15 else 0) +
             (state.prestigeCycle * 25)
-        val earned = (minutes * 2) + habBonus + propBonus
+        val baseEarned = (minutes * 2) + habBonus + propBonus
+        val doubleXp = state.doubleXpArmed
+        val earned = if (doubleXp) baseEarned * 2 else baseEarned
         val now = System.currentTimeMillis()
+        val today = todayKey()
+        val streakCount = if (!countsForStreak) state.blocksToday
+            else if (state.blocksTodayKey == today) state.blocksToday + 1 else 1
+        // Focus killstreaks: fire once each at exactly 3, 5 and 7 blocks in a day
+        val streakMsg: String? = if (!countsForStreak) null else when (streakCount) {
+            3 -> "UAV ONLINE — 3 blocks today. The perimeter is clear."
+            5 -> "CARE PACKAGE INBOUND — 5 blocks! +1 70% Bitter Save & +2 Herbs."
+            7 -> "CHOPPER GUNNER — 7 blocks today! +150 FP."
+            else -> null
+        }
         val record = CompletedEventRecord(
             id = "ev-$now",
-            label = "Focus Block (${minutes}m)",
+            label = "Focus Block (${minutes}m)" + if (doubleXp) " • 2× XP" else "",
             fpEarned = earned,
             timestampLabel = nowTimeLabel()
         )
@@ -909,8 +921,17 @@ fun SaveRoomApp(
                     p.copy(sessionsCompleted = p.sessionsCompleted + 1, stageOverride = null)
                 } else p
             }
+            val chocs = if (streakCount == 5 && countsForStreak)
+                s.darkChocInventory.toMutableMap().apply { put("choc_70", (get("choc_70") ?: 0) + 1) }
+            else s.darkChocInventory
             s.copy(
-                focusPoints = (s.focusPoints + earned).coerceAtLeast(0),
+                focusPoints = (s.focusPoints + earned + if (streakCount == 7 && countsForStreak) 150 else 0).coerceAtLeast(0),
+                greenHerbsCount = s.greenHerbsCount + if (streakCount == 5 && countsForStreak) 2 else 0,
+                darkChocInventory = chocs,
+                blocksTodayKey = if (countsForStreak) today else s.blocksTodayKey,
+                blocksToday = streakCount,
+                doubleXpArmed = false,
+                latestUnlockTip = streakMsg ?: s.latestUnlockTip,
                 completedFocusSessions = s.completedFocusSessions + 1,
                 activeCalendarDays = s.activeCalendarDays + todayDayOfMonth(),
                 lastSessionTickMs = now,
@@ -920,7 +941,34 @@ fun SaveRoomApp(
             )
         }
         triggerInkRibbonLedger()
-        scope.launch { snackbarHostState.showSnackbar("Session logged: +$earned FP") }
+        if (streakMsg != null) soundEffects.playLevelUp()
+        scope.launch {
+            snackbarHostState.showSnackbar(
+                streakMsg ?: if (doubleXp) "DOUBLE XP! Session logged: +$earned FP" else "Session logged: +$earned FP"
+            )
+        }
+    }
+
+    // Easter egg: tap the FP counter 7 times to arm Double XP for the next block (once a day)
+    var fpTaps by remember { mutableIntStateOf(0) }
+    var lastFpTapMs by remember { mutableStateOf(0L) }
+    fun onFpCounterTap() {
+        val now = System.currentTimeMillis()
+        fpTaps = if (now - lastFpTapMs > 2_000L) 1 else fpTaps + 1
+        lastFpTapMs = now
+        if (fpTaps >= 7) {
+            fpTaps = 0
+            val today = todayKey()
+            when {
+                state.doubleXpArmed -> scope.launch { snackbarHostState.showSnackbar("Double XP is already armed for your next block.") }
+                state.doubleXpDayKey == today -> scope.launch { snackbarHostState.showSnackbar("Double XP token already used today. Back tomorrow, operator.") }
+                else -> {
+                    soundEffects.playRareChoc()
+                    updateState { it.copy(doubleXpArmed = true, doubleXpDayKey = today) }
+                    scope.launch { snackbarHostState.showSnackbar("DOUBLE XP ACTIVE — your next focus block earns 2× FP.") }
+                }
+            }
+        }
     }
 
     LaunchedEffect(timerRunning) {
@@ -961,8 +1009,12 @@ fun SaveRoomApp(
             onNameChange = { name -> updateState { it.copy(operatorName = name) } },
             onPasscodeChange = { code -> passcodeDraft = code },
             onEnter = {
+                val code115 = passcodeDraft.trim() == "115" && !state.code115Claimed
                 updateState {
                     it.copy(
+                        code115Claimed = it.code115Claimed || code115,
+                        focusPoints = it.focusPoints + if (code115) 115 else 0,
+                        latestUnlockTip = if (code115) "Element 115 detected in the Save Room walls… the plushies hum. +115 FP" else it.latestUnlockTip,
                         doorUnlocked = true,
                         overlayEnabled = false,
                         activeCalendarDays = it.activeCalendarDays + todayDayOfMonth(),
@@ -1019,10 +1071,15 @@ fun SaveRoomApp(
                     },
                     actions = {
                         Text(
-                            text = "${state.focusPoints} FP",
+                            text = "${state.focusPoints} FP" + if (state.doubleXpArmed) " ×2" else "",
                             color = Color(0xFFE5B54B),
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(end = 14.dp),
+                            modifier = Modifier
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null
+                                ) { onFpCounterTap() }
+                                .padding(end = 14.dp),
                             maxLines = 1,
                             softWrap = false
                         )
@@ -1164,10 +1221,18 @@ fun SaveRoomApp(
                             onCompleteNow = {
                                 timerRunning = false
                                 val done = sessionMinutes
+                                val elapsedSec = (done * 60 - remainingSeconds).coerceAtLeast(0)
                                 sessionMinutes = state.focusMinutes
                                 remainingSeconds = state.focusMinutes * 60
                                 syncContainmentLock(false)
-                                completeFocusSession(done)
+                                if (elapsedSec < done * 60 / 4) {
+                                    // Ended in the first quarter: only the minutes actually done count, no killstreak
+                                    val doneMin = elapsedSec / 60
+                                    if (doneMin > 0) completeFocusSession(doneMin, countsForStreak = false)
+                                    scope.launch { snackbarHostState.showSnackbar("Mission failed. We'll get 'em next time.") }
+                                } else {
+                                    completeFocusSession(done)
+                                }
                             },
                             onCureBreach = { useSpray -> cureBreachWithSupply(useSpray) },
                             onOpenSanctuary = {
@@ -1243,6 +1308,21 @@ fun SaveRoomApp(
                                         atMs,
                                         state.linkedGmail.ifBlank { null }
                                     )
+                                }
+                            },
+                            onUseBeacon = {
+                                if (state.scoutBeacons > 0) {
+                                    soundEffects.playHerbChime()
+                                    TaskAlarmScheduler.cancelBreachNotification(context)
+                                    updateState { s ->
+                                        s.copy(
+                                            scoutBeacons = (s.scoutBeacons - 1).coerceAtLeast(0),
+                                            breachAlertActive = false,
+                                            breachActive = false,
+                                            infectedUntilMs = 0L
+                                        )
+                                    }
+                                    scope.launch { snackbarHostState.showSnackbar("Scout Beacon deployed — breach absorbed.") }
                                 }
                             },
                             onSetFocusMinutes = { m ->
@@ -1526,6 +1606,18 @@ fun SaveRoomApp(
                                             firstAidSpraysCount = s.firstAidSpraysCount + 1
                                         )
                                     }
+                                }
+                            },
+                            onBuyRation = {
+                                if (state.focusPoints >= 35) {
+                                    soundEffects.playHerbChime()
+                                    updateState { s -> s.copy(focusPoints = s.focusPoints - 35, energyRations = s.energyRations + 1) }
+                                }
+                            },
+                            onBuyBeacon = {
+                                if (state.focusPoints >= 80) {
+                                    triggerInkRibbonLedger()
+                                    updateState { s -> s.copy(focusPoints = s.focusPoints - 80, scoutBeacons = s.scoutBeacons + 1) }
                                 }
                             },
                             onTradeRibbon = {
@@ -2172,6 +2264,7 @@ private fun MinimalHomeScreen(
     mode: HomeMode = HomeMode.HOME,
     onOpenTasks: () -> Unit = {},
     onSetFocusMinutes: (Int) -> Unit = {},
+    onUseBeacon: () -> Unit = {},
     showPetCard: Boolean = false
 ) {
     val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
@@ -2258,6 +2351,11 @@ private fun MinimalHomeScreen(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Use First Aid Spray", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (state.scoutBeacons > 0) {
+                            OutlinedButton(onClick = onUseBeacon, modifier = Modifier.fillMaxWidth()) {
+                                Text("Deploy Scout Beacon (${state.scoutBeacons})", maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -2513,7 +2611,7 @@ private fun MinimalHomeScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onScheduleAlarm(item) }) {
-                        Text("Alarm +1h", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                        Text("Alarm", fontSize = 11.sp, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(onClick = { onScheduleCalendar(item) }) {
                         Text("Calendar", fontSize = 11.sp, maxLines = 1, softWrap = false)
@@ -2712,6 +2810,28 @@ private fun SanctuaryScreen(
                             }
                             OutlinedButton(onClick = onFeedPet, enabled = !isBreach && state.focusPoints >= 10, modifier = Modifier.weight(1f)) {
                                 Text("Feed (10 FP)", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (state.energyRations > 0) {
+                            val rationRes = drawableIdOrZero(LocalContext.current, "item_energy_ration")
+                            OutlinedButton(
+                                onClick = {
+                                    soundEffects.playHerbChime()
+                                    updateState { s ->
+                                        s.copy(
+                                            energyRations = (s.energyRations - 1).coerceAtLeast(0),
+                                            axolotlHunger = (s.axolotlHunger + 25).coerceIn(0, 100)
+                                        )
+                                    }
+                                },
+                                enabled = !isBreach,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (rationRes != 0) {
+                                    Image(painter = painterResource(rationRes), contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                }
+                                Text("Energy Ration ×${state.energyRations} (+25 fullness)", maxLines = 1, softWrap = false)
                             }
                         }
                         if (state.canNamePets) {
@@ -2941,7 +3061,9 @@ private fun MarketplaceScreen(
     onApplyFertilizer: () -> Unit,
     onTradeHerb: () -> Unit,
     onTradeSpray: () -> Unit,
-    onTradeRibbon: () -> Unit
+    onTradeRibbon: () -> Unit,
+    onBuyRation: () -> Unit = {},
+    onBuyBeacon: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     var marketTab by remember { mutableStateOf("Relics") }
@@ -2988,6 +3110,23 @@ private fun MarketplaceScreen(
                         }
                         Button(onClick = onTradeSpray, enabled = state.focusPoints >= 60, modifier = Modifier.fillMaxWidth()) {
                             Text("Breach Antidote Spray (60 FP)", maxLines = 1, softWrap = false)
+                        }
+                        listOf(
+                            Triple("item_energy_ration", "Energy Ration (35 FP) · +25 pet fullness", 35 to onBuyRation),
+                            Triple("item_scout_beacon", "Scout Beacon (80 FP) · absorbs one breach", 80 to onBuyBeacon)
+                        ).forEach { (res, label, costAndAction) ->
+                            val rid = drawableIdOrZero(ctx, res)
+                            OutlinedButton(
+                                onClick = costAndAction.second,
+                                enabled = state.focusPoints >= costAndAction.first,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (rid != 0) {
+                                    Image(painter = painterResource(rid), contentDescription = null, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                }
+                                Text(label, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -3312,6 +3451,27 @@ private fun LevelsLoopScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        if (state.isMultiPropOverclock) item {
+            val emblem = drawableIdOrZero(LocalContext.current, "item_overclock_emblem")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF1C2318), RoundedCornerShape(10.dp))
+                    .border(1.dp, Color(0xFFE5B54B), RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (emblem != 0) {
+                    Image(painter = painterResource(emblem), contentDescription = "Overclock Emblem", contentScale = ContentScale.Fit, modifier = Modifier.size(44.dp))
+                }
+                Column {
+                    Text("OVERCLOCK EMBLEM", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text("Loop cleared. Equip up to ${state.maxAllowedProps} props until Lv.${(state.prestigeCycle * 30) + 5}.", color = Color(0xFFEAF3EE), fontSize = 11.sp)
+                }
+            }
+        }
+
         item {
             Text(
                 text = "${ProgressionCatalog.prestigeBadge(state.sanctuaryLevel)} — ${tpl.title}",

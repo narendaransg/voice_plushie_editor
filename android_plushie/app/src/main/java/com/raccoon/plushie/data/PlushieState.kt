@@ -255,6 +255,14 @@ data class PlushieState(
     val doorUnlocked: Boolean = false,
     val firstTimeGuideDismissed: Boolean = false,
     val focusMinutes: Int = 25,
+    // Stage C: easter eggs and new items
+    val blocksTodayKey: String = "",
+    val blocksToday: Int = 0,
+    val doubleXpArmed: Boolean = false,
+    val doubleXpDayKey: String = "",
+    val code115Claimed: Boolean = false,
+    val energyRations: Int = 0,
+    val scoutBeacons: Int = 0,
     val latestUnlockTip: String = "",
     val focusPoints: Int = 220,
     val herbPoints: Int = 120,
@@ -504,6 +512,13 @@ object PlushieStorage {
                 doorUnlocked = obj.optBoolean("doorUnlocked", false),
                 firstTimeGuideDismissed = obj.optBoolean("firstTimeGuideDismissed", false),
                 focusMinutes = obj.optInt("focusMinutes", 25).coerceIn(5, 180),
+                blocksTodayKey = obj.optString("blocksTodayKey", ""),
+                blocksToday = obj.optInt("blocksToday", 0).coerceAtLeast(0),
+                doubleXpArmed = obj.optBoolean("doubleXpArmed", false),
+                doubleXpDayKey = obj.optString("doubleXpDayKey", ""),
+                code115Claimed = obj.optBoolean("code115Claimed", false),
+                energyRations = obj.optInt("energyRations", 0).coerceAtLeast(0),
+                scoutBeacons = obj.optInt("scoutBeacons", 0).coerceAtLeast(0),
                 latestUnlockTip = obj.optString("latestUnlockTip", ""),
                 focusPoints = obj.optInt("focusPoints", 220).coerceAtLeast(0),
                 herbPoints = obj.optInt("herbPoints", 120).coerceAtLeast(0),
@@ -587,6 +602,13 @@ object PlushieStorage {
             put("doorUnlocked", state.doorUnlocked)
             put("firstTimeGuideDismissed", state.firstTimeGuideDismissed)
             put("focusMinutes", state.focusMinutes)
+            put("blocksTodayKey", state.blocksTodayKey)
+            put("blocksToday", state.blocksToday)
+            put("doubleXpArmed", state.doubleXpArmed)
+            put("doubleXpDayKey", state.doubleXpDayKey)
+            put("code115Claimed", state.code115Claimed)
+            put("energyRations", state.energyRations)
+            put("scoutBeacons", state.scoutBeacons)
             put("latestUnlockTip", state.latestUnlockTip)
             put("focusPoints", state.focusPoints.coerceAtLeast(0))
             put("herbPoints", state.herbPoints.coerceAtLeast(0))

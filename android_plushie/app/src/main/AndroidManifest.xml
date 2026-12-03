@@ -37,9 +37,9 @@
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
-        android:icon="@drawable/ic_launcher_axolotl_crest"
+        android:icon="@drawable/ic_launcher_save_room"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_launcher_axolotl_crest"
+        android:roundIcon="@drawable/ic_launcher_save_room"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 

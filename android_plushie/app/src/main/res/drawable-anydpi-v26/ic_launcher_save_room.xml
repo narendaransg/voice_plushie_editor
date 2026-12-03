@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8.0+: adaptive icon. The axolotl sits inside the 66dp safe zone so no launcher crops it. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/save_room_icon_bg" />
+    <foreground>
+        <inset
+            android:drawable="@drawable/ic_launcher_axolotl_fg"
+            android:inset="21dp" />
+    </foreground>
+</adaptive-icon>
