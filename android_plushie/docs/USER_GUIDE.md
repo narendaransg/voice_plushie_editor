@@ -108,7 +108,7 @@ Everything stays on your phone. The app only goes online to check for posters an
 - **Backup:**
   - Settings → **Save backup file** stores all your progress in a file you choose: your phone or Google Drive. Do it now and then.
   - **Restore** brings a backup back. It asks first.
-- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Bring your phone over and it gets installed with a cable in a minute. Your progress stays. (Android doesn't allow this app to update from the browser, because of the reel counter and music controls.)
+- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Bring your phone over and it gets installed with a cable in a minute, or use the USB kit on any Windows PC (see "Installing with a USB cable"). Your progress stays. (Android doesn't allow this app to update from the browser, because of the reel counter and music controls.)
 
 ## 11. Secrets 🔍
 

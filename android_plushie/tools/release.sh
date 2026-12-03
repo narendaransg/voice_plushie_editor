@@ -51,6 +51,18 @@ cp "$APK" "$OUT"
 cp "$APK" ../release/SaveRoom.apk            # the name the update link expects
 ls -lh "$OUT"
 
+# USB install kit for anyone with a Windows PC: zip of SaveRoom.apk + install.bat + instructions
+KIT="../release/u-got-this-usb-kit-$VER.zip"
+python3 - "$KIT" "$APK" tools/usb-kit/install.bat tools/usb-kit/HOW_TO_INSTALL.txt <<'PY'
+import sys, zipfile
+kit, apk, bat, txt = sys.argv[1:]
+with zipfile.ZipFile(kit, "w", zipfile.ZIP_DEFLATED) as z:
+    z.write(apk, "u-got-this/SaveRoom.apk")
+    z.write(bat, "u-got-this/install.bat")
+    z.write(txt, "u-got-this/HOW_TO_INSTALL.txt")
+PY
+ls -lh "$KIT"
+
 git add "$G"
 git commit -qm "Release $VER (versionCode $NEXT)"
 git tag -a "v$VER" -m "${NOTES:-Release $VER}"
@@ -72,7 +84,10 @@ cat <<NEXTSTEPS
 Done. Nothing has been published yet. To ship v$VER:
 
  1. Push the app code:     git push && git push origin v$VER
- 2. On github.com/narendaransg/save-room-feed -> Releases -> "Draft a new release"
+ 2. Publish on GitHub, either with the gh CLI (one command):
+      gh release create v$VER ../release/SaveRoom.apk "$KIT" --repo narendaransg/save-room-feed \
+         --title "u got this!!! $VER" --notes "$NOTES" --latest
+    or in the browser: github.com/narendaransg/save-room-feed -> Releases -> "Draft a new release"
       tag: v$VER   title: Save Room $VER   notes: $NOTES
       attach:  $(realpath ../release/SaveRoom.apk)   (must be named SaveRoom.apk)
       -> Publish release
@@ -80,5 +95,7 @@ Done. Nothing has been published yet. To ship v$VER:
                            cd $FEED_DIR && git add version.json && git commit -m "Release $VER" && git push
     (her app then shows an "update is ready" reminder)
  4. Install on a phone over USB (Play Protect blocks browser installs of this app):
-                           tools/update_phone.sh $VER
+      from this laptop:    tools/update_phone.sh $VER
+      on a Windows PC:     send $(realpath "$KIT")
+                           (unzip, add platform-tools, double-click install.bat)
 NEXTSTEPS

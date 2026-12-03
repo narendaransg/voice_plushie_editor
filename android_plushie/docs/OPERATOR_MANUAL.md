@@ -65,7 +65,12 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
   It publishes nothing.
 - Then do the three publish steps it prints:
   1. `git push && git push origin v1.0`
-  2. On github.com/narendaransg/save-room-feed → **Releases → Draft a new release**:
+  2. Publish the GitHub release. The quickest way is the gh CLI (setup in Part G):
+     ```bash
+     gh release create v1.0 ~/voice_plushie_editor/release/SaveRoom.apk ~/voice_plushie_editor/release/u-got-this-usb-kit-1.0.zip \
+       --repo narendaransg/save-room-feed --title 'u got this!!! 1.0' --notes 'First release.' --latest
+     ```
+     Or in the browser: github.com/narendaransg/save-room-feed → **Releases → Draft a new release**:
      - tag: `v1.0`
      - attach `release/SaveRoom.apk`. The name must be exactly `SaveRoom.apk`.
      - click **Publish**.
@@ -82,6 +87,10 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
 ---
 
 ## Part B: giving it to her (first install)
+
+**Two ways, both over USB:**
+- **With your laptop:** steps 1–5 below.
+- **On any Windows PC, without you there:** send her the kit zip that `release.sh` makes (`release/u-got-this-usb-kit-<version>.zip`). Inside, `HOW_TO_INSTALL.txt` walks anyone through it: download Google's platform-tools once, turn on USB debugging, double-click `install.bat`. The same text is in `docs/INSTALL_WITH_USB.md`.
 
 Use **USB and adb** for the first install. It's the cleanest way, and it avoids Android 13's "Restricted setting" block on the reel counter.
 
@@ -176,12 +185,21 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 - **For code changes**, give Claude (or Mikasa's cloud bridge) `docs/HANDOFF.md` plus the file you want changed. Ask for a patch. Apply it with `git apply --check` first.
 - **Privacy rule:** her app data never goes to Mikasa or anywhere else unless she chooses to share it.
 
+## Part G: GitHub CLI (gh), optional, one-time
+Lets you publish releases from the terminal instead of the browser.
+```bash
+sudo apt update && sudo apt install gh     # installs the official GitHub CLI from Ubuntu's archive
+gh auth login                              # GitHub.com → SSH → "Login with a web browser": it shows a one-time code to type at github.com/login/device
+gh auth status
+```
+You never paste a token anywhere. The login happens in your browser.
+
 ## Where everything lives
 | What | Where |
 |---|---|
 | App code | `~/voice_plushie_editor/android_plushie` (GitHub: voice_plushie_editor, private) |
 | Docs | `android_plushie/docs/`: OPERATOR_MANUAL (this), HANDOFF, USER_GUIDE, POSTERS, RELEASING, EASTER_EGGS_SPOILERS |
-| Tools | `android_plushie/tools/`: release.sh, update_phone.sh, make_poster.py, shrink_drawables.py, feed-template/ |
+| Tools | `android_plushie/tools/`: release.sh, update_phone.sh, usb-kit/ (install.bat + HOW_TO_INSTALL.txt), make_poster.py, shrink_drawables.py, feed-template/ |
 | Signed APKs | `~/voice_plushie_editor/release/` |
 | Signing key | `~/.android-keys/saveroom.jks`, with a backup on the E: drive. The password is in Google Password Manager. |
 | Poster and update feed | `~/save-room-feed` (GitHub: save-room-feed, **public**) |
