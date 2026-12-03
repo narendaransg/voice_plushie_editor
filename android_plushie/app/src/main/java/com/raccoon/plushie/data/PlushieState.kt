@@ -263,6 +263,9 @@ data class PlushieState(
     val code115Claimed: Boolean = false,
     val energyRations: Int = 0,
     val scoutBeacons: Int = 0,
+    val reelsDayKey: String = "",
+    val instaReelsToday: Int = 0,
+    val ytShortsToday: Int = 0,
     val latestUnlockTip: String = "",
     val focusPoints: Int = 220,
     val herbPoints: Int = 120,
@@ -519,6 +522,9 @@ object PlushieStorage {
                 code115Claimed = obj.optBoolean("code115Claimed", false),
                 energyRations = obj.optInt("energyRations", 0).coerceAtLeast(0),
                 scoutBeacons = obj.optInt("scoutBeacons", 0).coerceAtLeast(0),
+                reelsDayKey = obj.optString("reelsDayKey", ""),
+                instaReelsToday = obj.optInt("instaReelsToday", 0).coerceAtLeast(0),
+                ytShortsToday = obj.optInt("ytShortsToday", 0).coerceAtLeast(0),
                 latestUnlockTip = obj.optString("latestUnlockTip", ""),
                 focusPoints = obj.optInt("focusPoints", 220).coerceAtLeast(0),
                 herbPoints = obj.optInt("herbPoints", 120).coerceAtLeast(0),
@@ -609,6 +615,9 @@ object PlushieStorage {
             put("code115Claimed", state.code115Claimed)
             put("energyRations", state.energyRations)
             put("scoutBeacons", state.scoutBeacons)
+            put("reelsDayKey", state.reelsDayKey)
+            put("instaReelsToday", state.instaReelsToday)
+            put("ytShortsToday", state.ytShortsToday)
             put("latestUnlockTip", state.latestUnlockTip)
             put("focusPoints", state.focusPoints.coerceAtLeast(0))
             put("herbPoints", state.herbPoints.coerceAtLeast(0))

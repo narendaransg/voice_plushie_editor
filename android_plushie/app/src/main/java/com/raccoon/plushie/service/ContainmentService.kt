@@ -26,6 +26,7 @@ import com.raccoon.plushie.MainActivity
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.data.PlushiePrefs
 import com.raccoon.plushie.music.MusicDeck
+import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.overlay.LeonOverlayService
 
 class ContainmentService : Service() {
@@ -77,7 +78,8 @@ class ContainmentService : Service() {
                         sessionScrollTicks = 0
                         lastEventScanMs = System.currentTimeMillis() - 2000L
                     }
-                    val newScrolls = countRecentScrollEvents(fgPkg!!)
+                    // The accessibility reel counter does the counting when it is on; avoid double counts.
+                    val newScrolls = if (ReelsCounter.watcherEnabled(this@ContainmentService)) 0 else countRecentScrollEvents(fgPkg!!)
                     if (newScrolls > 0) {
                         sessionScrollTicks += newScrolls
                         val ratio = cur.scrollsPerReel.coerceIn(1, 10)
@@ -206,13 +208,19 @@ class ContainmentService : Service() {
         }
     }
 
+    // Last app seen coming to the foreground. Kept between polls so the pill doesn't flicker
+    // when no new foreground event arrives for a while (the old 15 s window then guessed wrong).
+    private var lastFgPkg: String? = null
+    private var lastFgScanMs: Long = 0L
+
     private fun detectForegroundPackage(): String? {
         if (!hasUsageStatsPermission(this)) return null
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
         val end = System.currentTimeMillis()
-        val events = usm.queryEvents(end - 15_000L, end)
+        val start = if (lastFgScanMs == 0L) end - 60_000L else lastFgScanMs - 2_000L
+        lastFgScanMs = end
+        val events = usm.queryEvents(start, end)
         val ev = UsageEvents.Event()
-        var latestPkg: String? = null
         var latestTs = 0L
         while (events != null && events.hasNextEvent()) {
             events.getNextEvent(ev)
@@ -221,12 +229,14 @@ class ContainmentService : Service() {
                 ev.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
             if (isResume && ev.timeStamp >= latestTs && !ev.packageName.isNullOrBlank()) {
                 latestTs = ev.timeStamp
-                latestPkg = ev.packageName
+                lastFgPkg = ev.packageName
             }
         }
-        if (latestPkg != null) return latestPkg
-        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 10_000L, end)
-        return stats?.maxByOrNull { it.lastTimeUsed }?.packageName
+        if (lastFgPkg == null) {
+            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, end - 60_000L, end)
+            lastFgPkg = stats?.maxByOrNull { it.lastTimeUsed }?.packageName
+        }
+        return lastFgPkg
     }
 
     private fun countRecentScrollEvents(targetPkg: String): Int {

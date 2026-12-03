@@ -42,10 +42,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.Pets
-import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.NavigationBar
@@ -117,6 +117,7 @@ import com.raccoon.plushie.alarm.TimePickers
 import com.raccoon.plushie.data.SaveRoomBackup
 import com.raccoon.plushie.music.MusicDeck
 import com.raccoon.plushie.music.NowPlaying
+import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.audio.SaveRoomSoundEffects
 import com.raccoon.plushie.care.AxolotlCareService
 import com.raccoon.plushie.data.Biome
@@ -190,10 +191,10 @@ private val AppSection.shortLabel: String
 
 /** Four bottom tabs, one job each. Every existing screen keeps working underneath. */
 private enum class MainTab(val label: String, val icon: ImageVector, val sections: List<AppSection>) {
-    SAVE_ROOM("Save Room", Icons.Default.Timer, listOf(AppSection.HOME)),
-    SANCTUARY("Sanctuary", Icons.Default.Pets, listOf(AppSection.SANCTUARY, AppSection.RE_VAULT, AppSection.MARKETPLACE)),
-    ATTACHE("Attaché", Icons.Default.Work, listOf(AppSection.TASKS, AppSection.CALENDAR, AppSection.CHALLENGES)),
-    COMMS("Comms", Icons.Default.Forum, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.LEVELS, AppSection.HISTORY, AppSection.SETTINGS, AppSection.LAB));
+    SAVE_ROOM("Save Room", Icons.Default.Home, listOf(AppSection.HOME)),
+    SANCTUARY("Sanctuary", Icons.Default.Favorite, listOf(AppSection.SANCTUARY, AppSection.RE_VAULT, AppSection.MARKETPLACE)),
+    ATTACHE("Attaché", Icons.Default.DateRange, listOf(AppSection.TASKS, AppSection.CALENDAR, AppSection.CHALLENGES)),
+    COMMS("Comms", Icons.Default.Notifications, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.LEVELS, AppSection.HISTORY, AppSection.SETTINGS, AppSection.LAB));
 
     fun visibleSections(): List<AppSection> =
         if (ENABLE_QA_LAB) sections else sections.filterNot { it == AppSection.LAB }
@@ -542,7 +543,8 @@ fun SaveRoomApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val soundEffects = remember { SaveRoomSoundEffects(context) }
 
-    var state by remember { mutableStateOf(PlushieStorage.load(context)) }
+    var state by remember { mutableStateOf(ReelsCounter.rollover(PlushieStorage.load(context))) }
+    var reelsWatcherOn by remember { mutableStateOf(ReelsCounter.watcherEnabled(context)) }
     val visibleSections = remember {
         if (ENABLE_QA_LAB) AppSection.entries else AppSection.entries.filterNot { it == AppSection.LAB }
     }
@@ -852,8 +854,12 @@ fun SaveRoomApp(
                 Lifecycle.Event.ON_RESUME -> {
                     overlayGranted = Settings.canDrawOverlays(context)
                     usageGranted = hasUsageAccess(context)
-                    val refreshed = PlushieStorage.load(context)
+                    reelsWatcherOn = ReelsCounter.watcherEnabled(context)
+                    val refreshed = ReelsCounter.rollover(PlushieStorage.load(context))
                     if (
+                        refreshed.reelsDayKey != state.reelsDayKey ||
+                        refreshed.instaReelsToday != state.instaReelsToday ||
+                        refreshed.ytShortsToday != state.ytShortsToday ||
                         refreshed.breachAlertActive != state.breachAlertActive ||
                         refreshed.breachActive != state.breachActive ||
                         refreshed.dailyReelsWatched != state.dailyReelsWatched ||
@@ -1755,6 +1761,12 @@ fun SaveRoomApp(
 
                         AppSection.REELS_FRIENDS -> ReelsAnalyticsScreen(
                             state = state,
+                            watcherOn = reelsWatcherOn,
+                            onEnableWatcher = {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            },
                             onLogReel = { delta ->
                                 val nextCount = (state.dailyReelsWatched + delta).coerceAtLeast(0)
                                 val overCap = nextCount > state.dailyReelsCap
@@ -3585,7 +3597,9 @@ private fun ReelsAnalyticsScreen(
     onChangeCap: (Int) -> Unit,
     onChangeScrollRatio: (Int) -> Unit,
     onSaveInstaHandle: (String) -> Unit,
-    onLinkGmail: (String) -> Unit
+    onLinkGmail: (String) -> Unit,
+    watcherOn: Boolean = false,
+    onEnableWatcher: () -> Unit = {}
 ) {
     var period by remember { mutableStateOf("Day") }
     var emailInput by remember(state.linkedGmail) { mutableStateOf(state.linkedGmail) }
@@ -3602,6 +3616,38 @@ private fun ReelsAnalyticsScreen(
         modifier = Modifier.fillMaxSize()
     ) {
         item {
+            Card(colors = CardDefaults.cardColors(containerColor = if (watcherOn) Color(0xFF13241B) else Color(0xFF241F12))) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (watcherOn) "Automatic reel counter: ON" else "Automatic reel counter: OFF",
+                        fontWeight = FontWeight.Bold,
+                        color = if (watcherOn) Color(0xFF39D98A) else Color(0xFFE5B54B),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        "Counts Instagram reels automatically — one per new reel, never taps or feed scrolling. " +
+                            "YouTube Shorts: tap +1 on the pill. Android calls this an accessibility service; it can't read the screen, messages or typing, and stores only the daily counts.",
+                        color = Color(0xFFB5C7BE),
+                        fontSize = 11.sp
+                    )
+                    if (!watcherOn) {
+                        Text(
+                            "If Android says \"Restricted setting\": open App info → ⋮ (top right) → Allow restricted settings, then try again.",
+                            color = Color(0xFF9BB5A8),
+                            fontSize = 11.sp
+                        )
+                        Button(onClick = onEnableWatcher, modifier = Modifier.fillMaxWidth()) {
+                            Text("Turn on: Installed apps → Save Room reel counter", maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        Text("On OPPO/Realme phones: allow background running for Save Room in Battery settings, or Android may switch the counter off.", color = Color(0xFF9BB5A8), fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -3609,6 +3655,13 @@ private fun ReelsAnalyticsScreen(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (state.dailyReelsWatched > state.dailyReelsCap) Color(0xFFFF5C6C) else Color(0xFF39D98A),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        text = "Instagram ${state.instaReelsToday} · YouTube ${state.ytShortsToday} · counted automatically today",
+                        color = Color(0xFFEAF3EE),
+                        fontSize = 12.sp,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -3732,6 +3785,50 @@ private fun HistoryScreen(
     }
 }
 
+// TEMP_TEST_FEATURE: reel-counter calibration. Records scroll details only, never screen content.
+@Composable
+private fun ScrollProbeCard() {
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var running by remember { mutableStateOf(com.raccoon.plushie.reels.ScrollProbe.isRunning(context)) }
+    var results by remember { mutableStateOf(com.raccoon.plushie.reels.ScrollProbe.results(context)) }
+    LaunchedEffect(running) {
+        while (running) {
+            delay(1000L)
+            running = com.raccoon.plushie.reels.ScrollProbe.isRunning(context)
+        }
+        results = com.raccoon.plushie.reels.ScrollProbe.results(context)
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("TEMP QA — REEL COUNTER SCROLL PROBE", fontWeight = FontWeight.Bold, color = Color(0xFF93C5FD), maxLines = 1, softWrap = false)
+            Text(
+                "Needs the reel counter switched on. Tap Start, then within 60 s: swipe 5 Instagram reels, scroll the IG feed a little, watch 3 YouTube Shorts. Come back and tap Copy.",
+                color = Color(0xFFB5C7BE),
+                fontSize = 11.sp
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { com.raccoon.plushie.reels.ScrollProbe.start(context); running = true },
+                    enabled = !running,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (running) "Recording…" else "Start 60 s", maxLines = 1) }
+                OutlinedButton(
+                    onClick = {
+                        results = com.raccoon.plushie.reels.ScrollProbe.results(context)
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(results))
+                        android.widget.Toast.makeText(context, "Copied ${results.lines().size} lines", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Copy results", maxLines = 1) }
+            }
+            if (results.isNotBlank()) {
+                Text(results.lines().takeLast(12).joinToString("\n"), color = Color(0xFF9BB5A8), fontSize = 10.sp)
+            }
+        }
+    }
+}
+
 // TEMP_TEST_FEATURE: Remove QaTimeLabScreen & AppSection.LAB after testing completes
 @Composable
 private fun QaTimeLabScreen(
@@ -3758,6 +3855,8 @@ private fun QaTimeLabScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item { ScrollProbeCard() }
+
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
