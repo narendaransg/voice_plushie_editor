@@ -34,6 +34,10 @@ data class FeedbackEntry(
 )
 
 object RemotePosterRepository {
+    /** Public feed repo: posters.json and version.json live here (see docs/POSTERS.md, docs/RELEASING.md). */
+    const val FEED_BASE = "https://raw.githubusercontent.com/narendaransg/save-room-feed/main"
+    private const val DEFAULT_FEED_URL = "$FEED_BASE/posters.json"
+    private const val RIDDLE_BADGE = "INTERCEPTED TRANSMISSION"
     private const val SPOT_BADGE = "SPOTLIGHT · SAVE ROOM"
     private val offlineSpotlights = listOf(
         SaveRoomPoster("spot-pet", "Your pet misses you", "A quick pet and squeeze keeps the bond up. Rations refill fullness.", SPOT_BADGE, targetSection = "SANCTUARY", ctaLabel = "Visit your pet"),
@@ -42,7 +46,10 @@ object RemotePosterRepository {
         SaveRoomPoster("spot-shop", "Supply drop in the shop", "Energy Rations and Scout Beacons are in stock.", SPOT_BADGE, targetSection = "MARKETPLACE", ctaLabel = "Visit the shop"),
         SaveRoomPoster("spot-squad", "The squad wants to cheer", "Open the Motivation Corner and let them dance.", SPOT_BADGE, targetSection = "MOTIVATION", ctaLabel = "Squad cheer"),
         SaveRoomPoster("spot-backup", "Keep your progress safe", "Save a backup file once a week, to your phone or Drive.", SPOT_BADGE, targetSection = "SETTINGS", ctaLabel = "Back up now"),
-        SaveRoomPoster("spot-loop", "One step up the loop", "Check what today's level asks for: focus, reels cap, outdoors.", SPOT_BADGE, targetSection = "LEVELS", ctaLabel = "Open 30-Lv Loop")
+        SaveRoomPoster("spot-loop", "One step up the loop", "Check what today's level asks for: focus, reels cap, outdoors.", SPOT_BADGE, targetSection = "LEVELS", ctaLabel = "Open 30-Lv Loop"),
+        SaveRoomPoster("spot-riddle-1", "Static on the radio…", "\"Three bring eyes in the sky, five a gift from above, seven the bird.\" Whoever sent this was counting something.", RIDDLE_BADGE),
+        SaveRoomPoster("spot-riddle-2", "A message scratched on the wall", "\"The number 115 hums in these walls. Say it at the door.\"", RIDDLE_BADGE),
+        SaveRoomPoster("spot-riddle-3", "Someone left a note", "\"Psst — hold your finger on the title up top. The Save Room keeps secrets.\"", RIDDLE_BADGE)
     )
 
     private const val PREFS_NAME = "raccoon_poster_prefs"
@@ -81,6 +88,7 @@ object RemotePosterRepository {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_ENDPOINT_URL, "")
             .orEmpty()
+            .ifBlank { DEFAULT_FEED_URL }
     }
 
     fun getAdminId(context: Context): String {
@@ -133,7 +141,7 @@ object RemotePosterRepository {
     suspend fun fetchActivePoster(context: Context, appVersionCode: Int): SaveRoomPoster? = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val dismissed = prefs.getStringSet(KEY_DISMISSED_IDS, emptySet()).orEmpty()
-        val urlStr = prefs.getString(KEY_ENDPOINT_URL, "").orEmpty().trim()
+        val urlStr = getConfiguredUrl(context).trim()
         val expectedAdmin = getAdminId(context)
         val signingKey = getSigningKey(context)
         val now = System.currentTimeMillis()

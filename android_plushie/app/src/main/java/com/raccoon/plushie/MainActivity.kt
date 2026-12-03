@@ -118,6 +118,11 @@ import com.raccoon.plushie.data.SaveRoomBackup
 import com.raccoon.plushie.music.MusicDeck
 import com.raccoon.plushie.music.NowPlaying
 import com.raccoon.plushie.reels.ReelsCounter
+import com.raccoon.plushie.data.EasterEggClues
+import com.raccoon.plushie.update.AppUpdate
+import com.raccoon.plushie.update.UpdateChecker
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import com.raccoon.plushie.audio.SaveRoomSoundEffects
 import com.raccoon.plushie.care.AxolotlCareService
 import com.raccoon.plushie.data.Biome
@@ -838,8 +843,10 @@ fun SaveRoomApp(
         )
     }
 
+    var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     LaunchedEffect(Unit) {
-        activePoster = RemotePosterRepository.fetchActivePoster(context, 1)
+        activePoster = RemotePosterRepository.fetchActivePoster(context, UpdateChecker.installedVersionCode(context).toInt())
+        appUpdate = UpdateChecker.check(context)
     }
 
     LaunchedEffect(squeezeScale) {
@@ -857,18 +864,10 @@ fun SaveRoomApp(
                     overlayGranted = Settings.canDrawOverlays(context)
                     usageGranted = hasUsageAccess(context)
                     reelsWatcherOn = ReelsCounter.watcherEnabled(context)
+                    // Saved data is the source of truth: services (reel counter, Leon overlay,
+                    // pet care, focus shield) may have changed it while the app was away.
                     val refreshed = ReelsCounter.rollover(PlushieStorage.load(context))
-                    if (
-                        refreshed.reelsDayKey != state.reelsDayKey ||
-                        refreshed.instaReelsToday != state.instaReelsToday ||
-                        refreshed.ytShortsToday != state.ytShortsToday ||
-                        refreshed.breachAlertActive != state.breachAlertActive ||
-                        refreshed.breachActive != state.breachActive ||
-                        refreshed.dailyReelsWatched != state.dailyReelsWatched ||
-                        refreshed.axolotlHunger != state.axolotlHunger
-                    ) {
-                        state = refreshed
-                    }
+                    if (refreshed != state) state = refreshed
                     sensorRig.start()
                 }
                 Lifecycle.Event.ON_PAUSE -> sensorRig.stop()
@@ -884,6 +883,21 @@ fun SaveRoomApp(
 
     DisposableEffect(Unit) {
         onDispose { soundEffects.release() }
+    }
+
+    DisposableEffect(Unit) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                val refreshed = PlushieStorage.load(context)
+                if (refreshed != state) state = refreshed
+            }
+        }
+        val filter = android.content.IntentFilter().apply {
+            addAction(LeonOverlayService.ACTION_OVERLAY_STATE_CHANGED)
+            addAction(AxolotlCareService.ACTION_CARE_UPDATED)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
     fun setOverlayOptIn(enabled: Boolean) {
@@ -1091,6 +1105,11 @@ fun SaveRoomApp(
                     title = {
                         Text(
                             text = tabOf(section).label,
+                            modifier = Modifier.pointerInput(Unit) {
+                                detectTapGestures(onLongPress = {
+                                    scope.launch { snackbarHostState.showSnackbar(EasterEggClues.random()) }
+                                })
+                            },
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFFEAF3EE),
@@ -1168,6 +1187,16 @@ fun SaveRoomApp(
                                     ?.let { section = it }
                             },
                             onOpenTasks = { section = AppSection.TASKS },
+                            appUpdate = appUpdate,
+                            onOpenUpdate = {
+                                appUpdate?.let { u ->
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Intent.ACTION_VIEW, Uri.parse(u.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            },
                             sensorStatus = sensorStatus,
                             lowLightNightOps = lowLightNightOps,
                             remainingSeconds = remainingSeconds,
@@ -2165,6 +2194,8 @@ private fun MinimalHomeScreen(
     onOpenTasks: () -> Unit = {},
     onSetFocusMinutes: (Int) -> Unit = {},
     onUseBeacon: () -> Unit = {},
+    appUpdate: AppUpdate? = null,
+    onOpenUpdate: () -> Unit = {},
     showPetCard: Boolean = false
 ) {
     val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
@@ -2193,6 +2224,21 @@ private fun MinimalHomeScreen(
                         )
                         OutlinedButton(onClick = onDismissGuide, modifier = Modifier.fillMaxWidth()) {
                             Text("Got It — Hide Guide", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (home && appUpdate != null) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF14233A))) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("UPDATE ${appUpdate.versionName} AVAILABLE", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                        if (appUpdate.notes.isNotBlank()) Text(appUpdate.notes, color = Color(0xFFEAF3EE), fontSize = 12.sp)
+                        Text("Your progress stays. Save a backup first if you like (Settings → Backup).", color = Color(0xFF9BB5A8), fontSize = 11.sp)
+                        Button(onClick = onOpenUpdate, modifier = Modifier.fillMaxWidth()) {
+                            Text("Download update", maxLines = 1, softWrap = false)
                         }
                     }
                 }

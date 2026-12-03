@@ -287,15 +287,20 @@ class LeonOverlayService : Service() {
             minWidth = 0
             setPadding(12, 6, 12, 6)
             setOnClickListener {
+                // Same rules as Pet & Squeeze in the app: +5 bond, not during a breach
                 val prefs = PlushiePrefs(this@LeonOverlayService)
                 val cur = prefs.loadInitial()
-                val nextBond = (cur.axolotlAffection + 8).coerceAtMost(100)
-                prefs.save(cur.copy(axolotlAffection = nextBond, herbPoints = cur.herbPoints + 2))
-                careBoostUntilMs = System.currentTimeMillis() + 4500L
-                startService(Intent(this@LeonOverlayService, AxolotlCareService::class.java).apply {
-                    action = AxolotlCareService.ACTION_REFRESH_NOW
-                })
-                speechTextView?.text = "Petted #AX-01! Bond $nextBond%."
+                if (cur.breachAlertActive || cur.breachActive) {
+                    speechTextView?.text = "Breach active! Cure it in the app first."
+                } else {
+                    val nextBond = (cur.axolotlAffection + 5).coerceAtMost(100)
+                    prefs.save(cur.copy(axolotlAffection = nextBond, squeezeCount = cur.squeezeCount + 1))
+                    careBoostUntilMs = System.currentTimeMillis() + 4500L
+                    startService(Intent(this@LeonOverlayService, AxolotlCareService::class.java).apply {
+                        action = AxolotlCareService.ACTION_REFRESH_NOW
+                    })
+                    speechTextView?.text = "Petted your pet! Bond $nextBond%."
+                }
                 updateLeonSpriteAndStatus()
                 sendBroadcast(Intent(ACTION_OVERLAY_STATE_CHANGED).setPackage(packageName))
             }
@@ -308,18 +313,21 @@ class LeonOverlayService : Service() {
             minWidth = 0
             setPadding(12, 6, 12, 6)
             setOnClickListener {
+                // Same rules as Feed in the app: 10 FP for +15 fullness, not during a breach
                 val prefs = PlushiePrefs(this@LeonOverlayService)
                 val cur = prefs.loadInitial()
-                if (cur.herbPoints >= 10) {
-                    val nextHunger = (cur.axolotlHunger + 20).coerceAtMost(100)
-                    prefs.save(cur.copy(herbPoints = cur.herbPoints - 10, axolotlHunger = nextHunger))
+                if (cur.breachAlertActive || cur.breachActive) {
+                    speechTextView?.text = "Quarantine! Cure the breach before feeding."
+                } else if (cur.focusPoints >= 10) {
+                    val nextHunger = (cur.axolotlHunger + 15).coerceAtMost(100)
+                    prefs.save(cur.copy(focusPoints = cur.focusPoints - 10, axolotlHunger = nextHunger))
                     careBoostUntilMs = System.currentTimeMillis() + 4500L
                     startService(Intent(this@LeonOverlayService, AxolotlCareService::class.java).apply {
                         action = AxolotlCareService.ACTION_REFRESH_NOW
                     })
-                    speechTextView?.text = "Fed herb snack! Fullness $nextHunger%."
+                    speechTextView?.text = "Fed your pet! Fullness $nextHunger%."
                 } else {
-                    speechTextView?.text = "Need 10 Herbs to feed #AX-01."
+                    speechTextView?.text = "Need 10 FP to feed your pet."
                 }
                 updateLeonSpriteAndStatus()
                 sendBroadcast(Intent(ACTION_OVERLAY_STATE_CHANGED).setPackage(packageName))
