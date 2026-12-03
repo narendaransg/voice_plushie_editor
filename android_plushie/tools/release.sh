@@ -76,7 +76,8 @@ Done. Nothing has been published yet. To ship v$VER:
       tag: v$VER   title: Save Room $VER   notes: $NOTES
       attach:  $(realpath ../release/SaveRoom.apk)   (must be named SaveRoom.apk)
       -> Publish release
- 3. Tell phones about it:  cd $FEED_DIR && git add version.json && git commit -m "Release $VER" && git push
+ 3. ONLY after step 2 shows "Latest" on the releases page, tell phones about it:
+                           cd $FEED_DIR && git add version.json && git commit -m "Release $VER" && git push
 
 Her app shows "Update available" the next time it opens.
 NEXTSTEPS

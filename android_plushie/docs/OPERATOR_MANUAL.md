@@ -69,7 +69,9 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
      - tag: `v1.0`
      - attach `release/SaveRoom.apk`. The name must be exactly `SaveRoom.apk`.
      - click **Publish**.
-  3. `cd ~/save-room-feed && git add version.json && git commit -m "Release 1.0" && git push`
+  3. **Only after the release shows "Latest"** on the releases page: `cd ~/save-room-feed && git add version.json && git commit -m "Release 1.0" && git push`
+
+     Order matters. If version.json goes out first, phones see an update card for a file that isn't there yet.
 
 **Your own phone has the debug build.** A release can't install over a debug build, because the signatures are different. Before testing the release on your phone:
 1. Save a backup file in the app.
@@ -122,7 +124,12 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 3. **Commit:** `git add -A && git commit -m "..." && git push`
 4. **Release:** `tools/release.sh 1.1 "One line: what's new"`, then the 3 publish steps it prints.
 5. **Check:** open the app on a phone that has 1.0. The **Update available** card should appear.
-6. **What she does:** tap **Download update**, open the download, tap **Install**. The first time, she may need to allow her browser to install apps. Her progress stays.
+6. **What she does:**
+   1. She taps **Download update**. The app downloads it itself and shows a percentage.
+   2. Android's installer opens. She taps **Install**.
+   3. The first time only, Android asks her to allow "Install unknown apps" for **u got this!!!**. She allows it, comes back, and taps **Install update**.
+
+   Her progress stays. If the download fails, the card offers "Download in browser instead".
 
 **Version names:**
 - `1.1`, `1.2` … for features;
@@ -145,6 +152,7 @@ The script bumps the internal number (`versionCode`) by itself.
 | Reel counter stops counting | Phone Settings → Accessibility → Save Room reel counter → off, then on. Allow background running in Battery settings. |
 | "Restricted setting" when enabling the counter | App info → ⋮ (top right) → Allow restricted settings |
 | Poster doesn't appear | Check the raw URL in a browser, wait 5 minutes, then close and reopen the app. Check `--days` hasn't expired it. |
+| Update card says "Already up to date" | `version_code` in version.json went up but the APK on the release is the old one. Re-upload the new `SaveRoom.apk`. |
 | No update card | `version_code` in `version.json` must be **higher** than the installed one, and `apk_url` must point to `save-room-feed/releases/...` |
 | Update won't install ("App not installed") | It was signed with a different key, or the APK is a debug build. Always use `tools/release.sh`. |
 | Release build crashes but debug works | Code shrinking removed something. Add a `-keep` rule in `app/proguard-saveroom.pro`. |
