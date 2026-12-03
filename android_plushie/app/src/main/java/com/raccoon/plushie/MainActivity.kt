@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.raccoon.plushie.nav.DeepLinks
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -113,6 +114,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.alarm.TimePickers
+import com.raccoon.plushie.data.SaveRoomBackup
+import com.raccoon.plushie.music.MusicDeck
+import com.raccoon.plushie.music.NowPlaying
 import com.raccoon.plushie.audio.SaveRoomSoundEffects
 import com.raccoon.plushie.care.AxolotlCareService
 import com.raccoon.plushie.data.Biome
@@ -613,6 +617,31 @@ fun SaveRoomApp(
         scope.launch {
             delay(1300L)
             inkStampVisible = false
+        }
+    }
+
+    val backupExporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            SaveRoomBackup.export(context, uri, state)
+                .onSuccess {
+                    updateState { it.copy(lastBackupAtMs = System.currentTimeMillis()) }
+                    scope.launch { snackbarHostState.showSnackbar("Backup saved. Keep that file safe.") }
+                }
+                .onFailure { e -> scope.launch { snackbarHostState.showSnackbar("Backup failed: ${e.message}") } }
+        }
+    }
+    val backupRestorer = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            SaveRoomBackup.restore(context, uri)
+                .onSuccess { loaded ->
+                    updateState { loaded }
+                    scope.launch { snackbarHostState.showSnackbar("Progress restored from backup.") }
+                }
+                .onFailure { e -> scope.launch { snackbarHostState.showSnackbar("Restore failed: ${e.message}") } }
         }
     }
 
@@ -1681,8 +1710,8 @@ fun SaveRoomApp(
                             },
                             onLinkGmail = { email ->
                                 triggerInkRibbonLedger()
-                                updateState { it.copy(linkedGmail = email.trim(), lastBackupAtMs = System.currentTimeMillis()) }
-                                scope.launch { snackbarHostState.showSnackbar("Account snapshot saved for ${email.trim()}") }
+                                updateState { it.copy(linkedGmail = email.trim()) }
+                                scope.launch { snackbarHostState.showSnackbar("Gmail saved for calendar events. For a real backup, use Settings → Backup.") }
                             }
                         )
 
@@ -1744,11 +1773,12 @@ fun SaveRoomApp(
                                 triggerInkRibbonLedger()
                             },
                             onSaveBackup = { email ->
-                                val now = System.currentTimeMillis()
-                                updateState { it.copy(linkedGmail = email.trim(), lastBackupAtMs = now) }
+                                updateState { it.copy(linkedGmail = email.trim()) }
                                 triggerInkRibbonLedger()
-                                scope.launch { snackbarHostState.showSnackbar("Snapshot saved for ${email.trim()}") }
-                            }
+                                scope.launch { snackbarHostState.showSnackbar("Calendar account saved: ${email.trim()}") }
+                            },
+                            onExportBackup = { backupExporter.launch(SaveRoomBackup.suggestedFileName()) },
+                            onImportBackup = { backupRestorer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
                         )
 
                         AppSection.LAB -> {
@@ -2006,6 +2036,105 @@ private fun StreakCalendarCard(state: PlushieState) {
     }
 }
 
+@Composable
+private fun CalmFocusCard(
+    state: PlushieState,
+    timeText: String,
+    onPause: () -> Unit,
+    onEndBlock: () -> Unit
+) {
+    val workingOn = state.tasks.firstOrNull { !it.done }?.title
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF101814))) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "Shield active · ${state.sessionDistractionHits} breach${if (state.sessionDistractionHits == 1) "" else "es"}",
+                    fontSize = 11.sp,
+                    color = Color(0xFF9BB5A8),
+                    maxLines = 1
+                )
+                Text(timeText, fontSize = 64.sp, fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), maxLines = 1, softWrap = false)
+                Text("remaining", fontSize = 12.sp, color = Color(0xFF9BB5A8))
+                Spacer(Modifier.height(6.dp))
+                Text("WORKING ON", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5C7BE))
+                Text(workingOn ?: "Free focus", fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        MusicDeckCard()
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = onPause, modifier = Modifier.weight(1f)) { Text("Pause", maxLines = 1) }
+            Button(onClick = onEndBlock, modifier = Modifier.weight(1f)) { Text("End block", maxLines = 1) }
+        }
+        Text(
+            "No quotes, posters or mystery boxes until the break. Rewards appear when the block ends.",
+            fontSize = 11.sp,
+            color = Color(0xFF9BB5A8)
+        )
+    }
+}
+
+@Composable
+private fun MusicDeckCard() {
+    val context = LocalContext.current
+    var access by remember { mutableStateOf(MusicDeck.hasAccess(context)) }
+    var nowPlaying by remember { mutableStateOf<NowPlaying?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            access = MusicDeck.hasAccess(context)
+            nowPlaying = if (access) MusicDeck.read(context) else null
+            delay(1000L)
+        }
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("MUSIC", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5C7BE))
+            val np = nowPlaying
+            when {
+                !access -> {
+                    Text("Control Spotify or any music app from here, without leaving focus.", fontSize = 13.sp)
+                    Text(
+                        "Android calls this \"notification access\". Save Room only reads the song name and artist; it ignores your notifications and stores nothing.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF9BB5A8)
+                    )
+                    OutlinedButton(onClick = { MusicDeck.openAccessSettings(context) }) {
+                        Text("Connect music controls", maxLines = 1)
+                    }
+                }
+                np == null -> {
+                    Text("Nothing playing.", fontSize = 13.sp)
+                    OutlinedButton(onClick = {
+                        if (!MusicDeck.openMusicApp(context)) {
+                            android.widget.Toast.makeText(context, "No music app found", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }) { Text("Open music app", maxLines = 1) }
+                }
+                else -> {
+                    Text(np.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(np.artist, np.appLabel).filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 12.sp,
+                        color = Color(0xFF9BB5A8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { MusicDeck.previous(context) }) { Text("⏮ Prev") }
+                        Button(onClick = { MusicDeck.togglePlay(context); nowPlaying = np.copy(playing = !np.playing) }) {
+                            Text(if (np.playing) "Pause" else "Play")
+                        }
+                        TextButton(onClick = { MusicDeck.next(context) }) { Text("Next ⏭") }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Which slice of the home screen to show. HOME is the calm view; the rest live under Attaché. */
 private enum class HomeMode { HOME, TASKS, CALENDAR, CHALLENGES }
 
@@ -2051,13 +2180,15 @@ private fun MinimalHomeScreen(
     val secs = remainingSeconds % 60
     val isBreach = state.breachAlertActive || state.breachActive
     val boxReady = state.lastMysteryBoxDayKey != todayKey()
+    // Calm focus mode: while a block runs, home shows only the clock, the task and music.
+    val home = mode == HomeMode.HOME && !timerRunning
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        if (mode == HomeMode.HOME && !state.firstTimeGuideDismissed) {
+        if (home && !state.firstTimeGuideDismissed) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF16241E))) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2075,7 +2206,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (mode == HomeMode.HOME && state.latestUnlockTip.isNotBlank()) {
+        if (home && state.latestUnlockTip.isNotBlank()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2A1A))) {
                     Row(
@@ -2090,7 +2221,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (mode == HomeMode.HOME && activePoster != null) {
+        if (home && activePoster != null) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18221D))) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2134,7 +2265,16 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (mode == HomeMode.HOME) item {
+        if (mode == HomeMode.HOME && timerRunning) item {
+            CalmFocusCard(
+                state = state,
+                timeText = "${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}",
+                onPause = onToggleTimer,
+                onEndBlock = onCompleteNow
+            )
+        }
+
+        if (home) item {
             Card(colors = CardDefaults.cardColors(containerColor = if (isBreach) Color(0xFF281216) else if (lowLightNightOps) Color(0xFF101814) else Color(0xFF131C18))) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -2193,7 +2333,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (mode == HomeMode.HOME) item {
+        if (home) item {
             val open = state.tasks.filterNot { it.done }
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2213,7 +2353,7 @@ private fun MinimalHomeScreen(
                 }
             }
         }
-        if (mode == HomeMode.HOME) item {
+        if (home) item {
             val boxRes = drawableIdOrZero(LocalContext.current, "prop_mystery_box")
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Row(
@@ -3356,7 +3496,7 @@ private fun ReelsAnalyticsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Instagram Handle & Snapshot Sync", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Text("Instagram Handle & Calendar Account", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                     OutlinedTextField(
                         value = instaInput,
                         onValueChange = { instaInput = it },
@@ -3383,7 +3523,7 @@ private fun ReelsAnalyticsScreen(
                         enabled = emailInput.contains("@"),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Snapshot", maxLines = 1, softWrap = false)
+                        Text("Save Gmail for Calendar", maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -3558,7 +3698,9 @@ private fun SettingsAndPermissionsScreen(
     onOpenOverlaySettings: () -> Unit,
     onOpenUsageSettings: () -> Unit,
     onStartContainment: () -> Unit,
-    onSaveBackup: (String) -> Unit
+    onSaveBackup: (String) -> Unit,
+    onExportBackup: () -> Unit = {},
+    onImportBackup: () -> Unit = {}
 ) {
     var gmailDraft by remember(state.linkedGmail) { mutableStateOf(state.linkedGmail) }
 
@@ -3605,18 +3747,45 @@ private fun SettingsAndPermissionsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Gmail Progress Snapshot", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    var confirmRestore by remember { mutableStateOf(false) }
+                    Text("Backup & Restore", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                     Text(
-                        text = if (state.lastBackupAtMs > 0L) "Last snapshot saved" else "No snapshot saved yet",
+                        text = if (state.lastBackupAtMs > 0L)
+                            "Last backup: " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(state.lastBackupAtMs))
+                        else "No backup yet",
                         color = Color(0xFFB5C7BE),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        softWrap = false
+                        fontSize = 12.sp
                     )
+                    Text(
+                        "Saves all progress to a file you pick — phone storage or Google Drive. Nothing is sent anywhere else.",
+                        color = Color(0xFF9BB5A8),
+                        fontSize = 11.sp
+                    )
+                    Button(onClick = onExportBackup, modifier = Modifier.fillMaxWidth()) {
+                        Text("Save backup file", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(onClick = { confirmRestore = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Restore from backup file", maxLines = 1, softWrap = false)
+                    }
+                    if (confirmRestore) {
+                        AlertDialog(
+                            onDismissRequest = { confirmRestore = false },
+                            title = { Text("Replace current progress?") },
+                            text = { Text("Everything in the app will be replaced by the backup file. Your current progress is kept once as a spare copy inside the app.") },
+                            confirmButton = {
+                                TextButton(onClick = { confirmRestore = false; onImportBackup() }) { Text("Choose file") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmRestore = false }) { Text("Cancel") }
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    Text("Calendar account (optional)", fontSize = 12.sp, color = Color(0xFFB5C7BE))
                     OutlinedTextField(
                         value = gmailDraft,
                         onValueChange = { gmailDraft = it },
-                        label = { Text("Gmail Account", maxLines = 1, softWrap = false) },
+                        label = { Text("Gmail for calendar events", maxLines = 1, softWrap = false) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -3625,7 +3794,7 @@ private fun SettingsAndPermissionsScreen(
                         enabled = gmailDraft.contains("@"),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Progress Snapshot", maxLines = 1, softWrap = false)
+                        Text("Save calendar account", maxLines = 1, softWrap = false)
                     }
                 }
             }

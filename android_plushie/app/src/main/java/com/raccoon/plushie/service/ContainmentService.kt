@@ -25,6 +25,7 @@ import androidx.core.app.NotificationCompat
 import com.raccoon.plushie.MainActivity
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.data.PlushiePrefs
+import com.raccoon.plushie.music.MusicDeck
 import com.raccoon.plushie.overlay.LeonOverlayService
 
 class ContainmentService : Service() {
@@ -193,7 +194,8 @@ class ContainmentService : Service() {
             else -> {
                 val list = intent?.getStringArrayListExtra(EXTRA_BLOCKED_PKGS)
                 if (!list.isNullOrEmpty()) {
-                    activeBlockedPackages = list.toSet()
+                    // Music apps are never blocked, so the music deck keeps working during focus.
+                    activeBlockedPackages = list.toSet() - MusicDeck.MUSIC_APPS.keys
                 }
                 isLockActive = true
                 startForeground(NOTIF_ID, buildForegroundNotification())
