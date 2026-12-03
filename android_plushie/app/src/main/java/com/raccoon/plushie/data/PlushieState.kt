@@ -254,6 +254,7 @@ data class PlushieState(
     val operatorName: String = "Narendaran",
     val doorUnlocked: Boolean = false,
     val firstTimeGuideDismissed: Boolean = false,
+    val focusMinutes: Int = 25,
     val latestUnlockTip: String = "",
     val focusPoints: Int = 220,
     val herbPoints: Int = 120,
@@ -502,6 +503,7 @@ object PlushieStorage {
                 operatorName = obj.optString("operatorName", "Narendaran"),
                 doorUnlocked = obj.optBoolean("doorUnlocked", false),
                 firstTimeGuideDismissed = obj.optBoolean("firstTimeGuideDismissed", false),
+                focusMinutes = obj.optInt("focusMinutes", 25).coerceIn(5, 180),
                 latestUnlockTip = obj.optString("latestUnlockTip", ""),
                 focusPoints = obj.optInt("focusPoints", 220).coerceAtLeast(0),
                 herbPoints = obj.optInt("herbPoints", 120).coerceAtLeast(0),
@@ -584,6 +586,7 @@ object PlushieStorage {
             put("operatorName", state.operatorName)
             put("doorUnlocked", state.doorUnlocked)
             put("firstTimeGuideDismissed", state.firstTimeGuideDismissed)
+            put("focusMinutes", state.focusMinutes)
             put("latestUnlockTip", state.latestUnlockTip)
             put("focusPoints", state.focusPoints.coerceAtLeast(0))
             put("herbPoints", state.herbPoints.coerceAtLeast(0))

@@ -53,6 +53,8 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.raccoon.plushie.nav.DeepLinks
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -102,6 +104,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -109,6 +112,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
+import com.raccoon.plushie.alarm.TimePickers
 import com.raccoon.plushie.audio.SaveRoomSoundEffects
 import com.raccoon.plushie.care.AxolotlCareService
 import com.raccoon.plushie.data.Biome
@@ -148,6 +152,9 @@ private const val ENABLE_QA_LAB = true
 
 private enum class AppSection(val title: String) {
     HOME("Save Room"),
+    TASKS("Tasks"),
+    CALENDAR("Calendar"),
+    CHALLENGES("Challenges"),
     SANCTUARY("Pet & Forest"),
     MARKETPLACE("Marketplace"),
     RE_VAULT("RE Rewards"),
@@ -163,6 +170,9 @@ private enum class AppSection(val title: String) {
 private val AppSection.shortLabel: String
     get() = when (this) {
         AppSection.HOME -> "Save Room"
+        AppSection.TASKS -> "Tasks"
+        AppSection.CALENDAR -> "Calendar"
+        AppSection.CHALLENGES -> "Challenges"
         AppSection.SANCTUARY -> "Pets & Garden"
         AppSection.RE_VAULT -> "Vault"
         AppSection.MARKETPLACE -> "Shop"
@@ -178,8 +188,8 @@ private val AppSection.shortLabel: String
 private enum class MainTab(val label: String, val icon: ImageVector, val sections: List<AppSection>) {
     SAVE_ROOM("Save Room", Icons.Default.Timer, listOf(AppSection.HOME)),
     SANCTUARY("Sanctuary", Icons.Default.Pets, listOf(AppSection.SANCTUARY, AppSection.RE_VAULT, AppSection.MARKETPLACE)),
-    ATTACHE("Attaché", Icons.Default.Work, listOf(AppSection.LEVELS, AppSection.HISTORY)),
-    COMMS("Comms", Icons.Default.Forum, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.SETTINGS, AppSection.LAB));
+    ATTACHE("Attaché", Icons.Default.Work, listOf(AppSection.TASKS, AppSection.CALENDAR, AppSection.CHALLENGES)),
+    COMMS("Comms", Icons.Default.Forum, listOf(AppSection.MOTIVATION, AppSection.REELS_FRIENDS, AppSection.LEVELS, AppSection.HISTORY, AppSection.SETTINGS, AppSection.LAB));
 
     fun visibleSections(): List<AppSection> =
         if (ENABLE_QA_LAB) sections else sections.filterNot { it == AppSection.LAB }
@@ -280,6 +290,10 @@ private fun todayDayOfMonth(): Int =
 private fun drawableIdOrZero(context: Context, name: String): Int =
     context.resources.getIdentifier(name, "drawable", context.packageName)
 
+/** Evo frames from [code] down to 01, so a pet missing a late frame shows its nearest older one, not the baby. */
+private fun evoFallback(prefix: String, code: Int): List<String> =
+    (code.coerceAtMost(9) downTo 1).map { "${prefix}_evo_${it.toString().padStart(2, '0')}" }
+
 @Composable
 private fun PetSpriteFrame(
     petPrefix: String,
@@ -303,31 +317,24 @@ private fun PetSpriteFrame(
         } else if (cheering) {
             val shortName = petPrefix.substringAfterLast("_")
             val cheerFrame = ((animTick % 3) + 1).toString().padStart(2, '0')
-            val evoCode = (((safeStage - 1) * 3) + 2).coerceIn(1, 9).toString().padStart(2, '0')
+            val evoCode = (((safeStage - 1) * 3) + 2).coerceIn(1, 9)
             listOf(
                 "sheet_${shortName}_cheer_${cheerFrame}",
-                "sheet_axolotl_cheer_${cheerFrame}",
-                "${petPrefix}_evo_${evoCode}",
-                "${petPrefix}_evo_01"
-            )
+                "sheet_axolotl_cheer_${cheerFrame}"
+            ) + evoFallback(petPrefix, evoCode)
         } else {
             val ageSliceStart = ((safeStage - 1) * 2) + 1
             val frameCode = (ageSliceStart + (animTick % 2)).toString().padStart(2, '0')
-            val evoCode = (((safeStage - 1) * 3) + (if (moodHappy) 2 else 1)).coerceIn(1, 9).toString().padStart(2, '0')
+            val evoCode = (((safeStage - 1) * 3) + (if (moodHappy) 2 else 1)).coerceIn(1, 9)
 
             if (roaming) {
                 listOf(
                     "${petPrefix}_swim_${frameCode}",
-                    "${petPrefix}_move_${frameCode}",
-                    "${petPrefix}_evo_${evoCode}",
-                    "${petPrefix}_evo_01"
-                )
+                    "${petPrefix}_move_${frameCode}"
+                ) + evoFallback(petPrefix, evoCode)
             } else {
-                listOf(
-                    "${petPrefix}_evo_${evoCode}",
-                    "${petPrefix}_move_${frameCode}",
-                    "${petPrefix}_evo_01"
-                )
+                listOf("${petPrefix}_evo_${evoCode.toString().padStart(2, '0')}", "${petPrefix}_move_${frameCode}") +
+                    evoFallback(petPrefix, evoCode - 1)
             }
         }
     }
@@ -545,7 +552,7 @@ fun SaveRoomApp(
             ?.let { section = it }
         when (target.second) {
             "cure" -> snackbarHostState.showSnackbar("Use a Green Herb on the breach banner to cure it.")
-            "tasks" -> snackbarHostState.showSnackbar("Your task alarm — check Today's tasks.")
+            "tasks" -> snackbarHostState.showSnackbar("Your task alarm — here's your list.")
             "pet" -> snackbarHostState.showSnackbar("Your pet is waiting in Pets & Garden.")
             else -> {}
         }
@@ -554,6 +561,14 @@ fun SaveRoomApp(
 
     var timerRunning by remember { mutableStateOf(false) }
     var remainingSeconds by remember { mutableIntStateOf(25 * 60) }
+    // Length the current block started from, so the reward matches what she chose.
+    var sessionMinutes by remember { mutableIntStateOf(25) }
+    LaunchedEffect(state.focusMinutes) {
+        if (!timerRunning) {
+            sessionMinutes = state.focusMinutes
+            remainingSeconds = state.focusMinutes * 60
+        }
+    }
     var animTick by remember { mutableIntStateOf(0) }
     var newTaskTitle by remember { mutableStateOf("") }
     var passcodeDraft by remember { mutableStateOf("") }
@@ -886,9 +901,11 @@ fun SaveRoomApp(
                 remainingSeconds -= 1
             } else {
                 timerRunning = false
-                remainingSeconds = 25 * 60
+                val done = sessionMinutes
+                sessionMinutes = state.focusMinutes
+                remainingSeconds = state.focusMinutes * 60
                 syncContainmentLock(false)
-                completeFocusSession(25)
+                completeFocusSession(done)
             }
         }
     }
@@ -1027,7 +1044,8 @@ fun SaveRoomApp(
 
                 Box(modifier = Modifier.fillMaxSize().weight(1f)) {
                     when (section) {
-                        AppSection.HOME -> MinimalHomeScreen(
+                        AppSection.HOME, AppSection.TASKS, AppSection.CALENDAR, AppSection.CHALLENGES -> MinimalHomeScreen(
+                            mode = homeModeOf(section),
                             state = state,
                             activePoster = activePoster,
                             onPosterCta = { name ->
@@ -1035,6 +1053,7 @@ fun SaveRoomApp(
                                     ?.takeIf { it != AppSection.LAB }
                                     ?.let { section = it }
                             },
+                            onOpenTasks = { section = AppSection.TASKS },
                             sensorStatus = sensorStatus,
                             lowLightNightOps = lowLightNightOps,
                             remainingSeconds = remainingSeconds,
@@ -1115,9 +1134,11 @@ fun SaveRoomApp(
                             },
                             onCompleteNow = {
                                 timerRunning = false
-                                remainingSeconds = 25 * 60
+                                val done = sessionMinutes
+                                sessionMinutes = state.focusMinutes
+                                remainingSeconds = state.focusMinutes * 60
                                 syncContainmentLock(false)
-                                completeFocusSession(25)
+                                completeFocusSession(done)
                             },
                             onCureBreach = { useSpray -> cureBreachWithSupply(useSpray) },
                             onOpenSanctuary = {
@@ -1181,15 +1202,22 @@ fun SaveRoomApp(
                                 }
                             },
                             onScheduleAlarm = { item ->
-                                TaskAlarmScheduler.openSystemAlarmSet(context, item.title, System.currentTimeMillis() + 3_600_000L)
+                                TimePickers.pickTime(context) { atMs ->
+                                    TaskAlarmScheduler.openSystemAlarmSet(context, item.title, atMs)
+                                }
                             },
                             onScheduleCalendar = { item ->
-                                TaskAlarmScheduler.openCalendarInsert(
-                                    context,
-                                    item.title,
-                                    System.currentTimeMillis() + 3_600_000L,
-                                    state.linkedGmail.ifBlank { null }
-                                )
+                                TimePickers.pickDateTime(context) { atMs ->
+                                    TaskAlarmScheduler.openCalendarInsert(
+                                        context,
+                                        item.title,
+                                        atMs,
+                                        state.linkedGmail.ifBlank { null }
+                                    )
+                                }
+                            },
+                            onSetFocusMinutes = { m ->
+                                if (!timerRunning) updateState { it.copy(focusMinutes = m.coerceIn(5, 180)) }
                             }
                         )
 
@@ -1533,6 +1561,7 @@ fun SaveRoomApp(
                                 }
                             },
                             onStartQuickFocus = {
+                                sessionMinutes = 15
                                 remainingSeconds = 15 * 60
                                 timerRunning = true
                                 syncContainmentLock(true)
@@ -1977,6 +2006,16 @@ private fun StreakCalendarCard(state: PlushieState) {
     }
 }
 
+/** Which slice of the home screen to show. HOME is the calm view; the rest live under Attaché. */
+private enum class HomeMode { HOME, TASKS, CALENDAR, CHALLENGES }
+
+private fun homeModeOf(section: AppSection): HomeMode = when (section) {
+    AppSection.TASKS -> HomeMode.TASKS
+    AppSection.CALENDAR -> HomeMode.CALENDAR
+    AppSection.CHALLENGES -> HomeMode.CHALLENGES
+    else -> HomeMode.HOME
+}
+
 @Composable
 private fun MinimalHomeScreen(
     state: PlushieState,
@@ -2000,7 +2039,11 @@ private fun MinimalHomeScreen(
     onToggleTask: (TodoItem) -> Unit,
     onRemoveTask: (TodoItem) -> Unit,
     onScheduleAlarm: (TodoItem) -> Unit,
-    onScheduleCalendar: (TodoItem) -> Unit
+    onScheduleCalendar: (TodoItem) -> Unit,
+    mode: HomeMode = HomeMode.HOME,
+    onOpenTasks: () -> Unit = {},
+    onSetFocusMinutes: (Int) -> Unit = {},
+    showPetCard: Boolean = false
 ) {
     val activePet = ProgressionCatalog.allPets.firstOrNull { it.id == state.activePetId }
         ?: ProgressionCatalog.allPets.first()
@@ -2014,7 +2057,7 @@ private fun MinimalHomeScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        if (!state.firstTimeGuideDismissed) {
+        if (mode == HomeMode.HOME && !state.firstTimeGuideDismissed) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF16241E))) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2032,7 +2075,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (state.latestUnlockTip.isNotBlank()) {
+        if (mode == HomeMode.HOME && state.latestUnlockTip.isNotBlank()) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2A1A))) {
                     Row(
@@ -2047,7 +2090,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (activePoster != null) {
+        if (mode == HomeMode.HOME && activePoster != null) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF18221D))) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2064,7 +2107,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        if (isBreach) {
+        if (mode == HomeMode.HOME && isBreach) {
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2B1216))) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2091,7 +2134,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.HOME) item {
             Card(colors = CardDefaults.cardColors(containerColor = if (isBreach) Color(0xFF281216) else if (lowLightNightOps) Color(0xFF101814) else Color(0xFF131C18))) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -2120,6 +2163,23 @@ private fun MinimalHomeScreen(
                         maxLines = 1,
                         softWrap = false
                     )
+                    if (!timerRunning) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { onSetFocusMinutes(state.focusMinutes - 5) }, enabled = state.focusMinutes > 5) { Text("−5") }
+                            Text("${state.focusMinutes} min block", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                            TextButton(onClick = { onSetFocusMinutes(state.focusMinutes + 5) }, enabled = state.focusMinutes < 180) { Text("+5") }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(15, 25, 45, 60).forEach { m ->
+                                FilterChip(
+                                    selected = state.focusMinutes == m,
+                                    onClick = { onSetFocusMinutes(m) },
+                                    label = { Text("$m", maxLines = 1, softWrap = false) }
+                                )
+                            }
+                        }
+                    }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onToggleTimer) {
@@ -2133,7 +2193,27 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.HOME) item {
+            val open = state.tasks.filterNot { it.done }
+            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Today's top 3", fontWeight = FontWeight.Bold)
+                    if (open.isEmpty()) {
+                        Text("No open tasks. Add one in Attaché → Tasks.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        open.take(3).forEach { t ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = false, onCheckedChange = { onToggleTask(t) })
+                                Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (open.size > 3) Text("+${open.size - 3} more", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = onOpenTasks) { Text("All tasks") }
+                }
+            }
+        }
+        if (mode == HomeMode.HOME) item {
             val boxRes = drawableIdOrZero(LocalContext.current, "prop_mystery_box")
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Row(
@@ -2161,7 +2241,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.CHALLENGES) item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Latest Updates & Daily Challenges", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), fontSize = 13.sp, maxLines = 1, softWrap = false)
@@ -2172,11 +2252,11 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.CALENDAR) item {
             StreakCalendarCard(state = state)
         }
 
-        item {
+        if (showPetCard) item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18)),
                 modifier = Modifier.fillMaxWidth().clickable { onOpenSanctuary() }
@@ -2230,7 +2310,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.CHALLENGES) item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -2246,7 +2326,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        item {
+        if (mode == HomeMode.TASKS) item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2263,7 +2343,7 @@ private fun MinimalHomeScreen(
             }
         }
 
-        items(state.tasks, key = { it.id }) { item ->
+        if (mode == HomeMode.TASKS) items(state.tasks, key = { it.id }) { item ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

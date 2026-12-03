@@ -102,7 +102,7 @@ object TaskAlarmScheduler {
 
     fun showTaskNotification(context: Context, notifId: Int, title: String) {
         ensureChannel(context)
-        val pi = DeepLinks.pending(context, notifId, "HOME", "tasks")
+        val pi = DeepLinks.pending(context, notifId, "TASKS", "tasks")
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle("Save Room Mission Ready")

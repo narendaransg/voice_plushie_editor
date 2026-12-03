@@ -90,11 +90,12 @@ fun RoamingAxolotlScreenLayer(
                 delay(32L)
                 tickCount += 1
 
-                val followFinger = pointerTargetPx != null && (tickCount % 320) < 170
-                if (followFinger && pointerTargetPx != null) {
+                val target = pointerTargetPx
+                val followFinger = target != null && (tickCount % 320) < 170
+                if (target != null && followFinger) {
                     isResting = false
-                    goalX = (pointerTargetPx.x - halfSpritePx).coerceIn(0f, maxXPx)
-                    goalY = (pointerTargetPx.y - halfSpritePx).coerceIn(0f, maxYPx)
+                    goalX = (target.x - halfSpritePx).coerceIn(0f, maxXPx)
+                    goalY = (target.y - halfSpritePx).coerceIn(0f, maxYPx)
                 } else if (tickCount % 220 == 0) {
                     isResting = !isResting
                     if (!isResting) {
