@@ -2,7 +2,6 @@ package com.raccoon.plushie.update
 
 import android.content.Context
 import androidx.core.content.pm.PackageInfoCompat
-import com.raccoon.plushie.Edition
 import com.raccoon.plushie.poster.RemotePosterRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,9 +13,8 @@ data class AppUpdate(val versionCode: Long, val versionName: String, val apkUrl:
 
 /**
  * Reads version.json from the public feed repo. If it lists a newer version, home shows an
- * update card. LITE: the card's button downloads [AppUpdate.apkUrl] in the browser (field
- * "lite_apk_url"). FULL: the card says to update over USB (field "apk_url").
- * Only links to this project's own GitHub releases are accepted.
+ * update card; tapping it opens the APK download in the browser. Only links to this project's
+ * own GitHub releases are accepted.
  */
 object UpdateChecker {
     private const val VERSION_URL = "${RemotePosterRepository.FEED_BASE}/version.json"
@@ -40,7 +38,7 @@ object UpdateChecker {
                 if (body.length > 8_192) return@runCatching null
                 val o = JSONObject(body)
                 val code = o.optLong("version_code", 0L)
-                val apk = o.optString(Edition.APK_URL_KEY).trim()
+                val apk = o.optString("apk_url").trim()
                 if (code <= installedVersionCode(context) || !apk.startsWith(TRUSTED_PREFIX)) return@runCatching null
                 AppUpdate(code, o.optString("version_name", "new").take(20), apk, o.optString("notes", "").take(300))
             } finally {

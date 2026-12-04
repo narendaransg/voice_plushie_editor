@@ -26,7 +26,7 @@ import com.raccoon.plushie.MainActivity
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.data.PlushiePrefs
 import com.raccoon.plushie.music.MusicDeck
-import com.raccoon.plushie.reels.AppTime
+import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.overlay.LeonOverlayService
 
 class ContainmentService : Service() {
@@ -36,6 +36,7 @@ class ContainmentService : Service() {
         const val NOTIF_ID = 4042
         const val ACTION_START_LOCK = "com.raccoon.plushie.START_CONTAINMENT_LOCK"
         const val ACTION_STOP_LOCK = "com.raccoon.plushie.STOP_CONTAINMENT_LOCK"
+        const val ACTION_SHOW_REELS_PILL = "com.raccoon.plushie.SHOW_REELS_PILL"
         const val EXTRA_BLOCKED_PKGS = "extra_blocked_packages"
         const val PKG_INSTAGRAM = "com.instagram.android"
         const val PKG_YOUTUBE = "com.google.android.youtube"
@@ -58,7 +59,8 @@ class ContainmentService : Service() {
     private var warningSecondsLeft = 10
     private var interceptedPkg: String? = null
     private var activeShortSessionPkg: String? = null
-    private var lastTimeRefreshMs: Long = 0L
+    private var lastEventScanMs: Long = 0L
+    private var sessionScrollTicks: Int = 0
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -66,38 +68,56 @@ class ContainmentService : Service() {
             val prefs = PlushiePrefs(this@ContainmentService)
             val cur = prefs.loadInitial()
             val fgPkg = detectForegroundPackage()
+            val isShortFormApp = fgPkg == PKG_INSTAGRAM || fgPkg == PKG_YOUTUBE
 
             if (!cur.isTimerRunning || cur.timerModeBreak) {
                 removeShieldOverlay()
-                val restricted = AppTime.restrictedSet(cur)
-                val inRestricted = fgPkg != null && fgPkg != packageName && fgPkg in restricted &&
-                    AppTime.isScreenOn(this@ContainmentService)
-                if (inRestricted) {
-                    val now = System.currentTimeMillis()
-                    // Recount from Android's screen-time records every few seconds while a restricted app is open.
-                    if (now - lastTimeRefreshMs >= 5_000L || activeShortSessionPkg != fgPkg) {
-                        lastTimeRefreshMs = now
+                if (isShortFormApp) {
+                    if (activeShortSessionPkg != fgPkg) {
                         activeShortSessionPkg = fgPkg
-                        val (next, crossed) = AppTime.refresh(this@ContainmentService, cur)
-                        if (next != cur) prefs.save(next)
-                        if (crossed) {
-                            TaskAlarmScheduler.showBreachNotification(
-                                this@ContainmentService,
-                                "Daily app time limit (${AppTime.label(next.dailyReelsCap)}) reached"
+                        sessionScrollTicks = 0
+                        lastEventScanMs = System.currentTimeMillis() - 2000L
+                    }
+                    // The accessibility reel counter does the counting when it is on; avoid double counts.
+                    val newScrolls = if (ReelsCounter.watcherEnabled(this@ContainmentService)) 0 else countRecentScrollEvents(fgPkg!!)
+                    if (newScrolls > 0) {
+                        sessionScrollTicks += newScrolls
+                        val ratio = cur.scrollsPerReel.coerceIn(1, 10)
+                        val estReels = sessionScrollTicks / ratio
+                        val rem = sessionScrollTicks % ratio
+                        if (estReels > 0) {
+                            sessionScrollTicks = rem
+                            val nextWatched = cur.dailyReelsWatched + estReels
+                            val overCap = nextWatched > cur.dailyReelsCap
+                            prefs.save(
+                                cur.copy(
+                                    dailyReelsWatched = nextWatched,
+                                    estimatedSessionReels = cur.estimatedSessionReels + estReels,
+                                    breachAlertActive = overCap || cur.breachAlertActive,
+                                    breachActive = overCap || cur.breachActive
+                                )
                             )
+                            if (overCap) {
+                                TaskAlarmScheduler.showBreachNotification(
+                                    this@ContainmentService,
+                                    "Daily Reels/Shorts cap (${cur.dailyReelsCap}) exceeded!"
+                                )
+                            }
                         }
                     }
                     val latest = prefs.loadInitial()
+                    val now = System.currentTimeMillis()
                     if (latest.dailyReelsWatched >= latest.dailyReelsCap && now > frictionPassUntil) {
-                        // Over today's limit: a pause card first, never a hard block
+                        // Over today's cap: a pause card first, never a hard block
                         removeReelsPill()
                         showOrUpdateFriction(latest.dailyReelsWatched, latest.dailyReelsCap)
                     } else {
                         removeFriction()
-                        showOrUpdateReelsPill(latest.dailyReelsWatched, latest.dailyReelsCap)
+                        showOrUpdateReelsPill(latest.dailyReelsWatched, latest.dailyReelsCap, fgPkg)
                     }
                 } else {
                     activeShortSessionPkg = null
+                    sessionScrollTicks = 0
                     removeReelsPill()
                     removeFriction()
                 }
@@ -179,6 +199,11 @@ class ContainmentService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+            ACTION_SHOW_REELS_PILL -> {
+                val cur = PlushiePrefs(this).loadInitial()
+                showOrUpdateReelsPill(cur.dailyReelsWatched, cur.dailyReelsCap, PKG_INSTAGRAM)
+                return START_STICKY
+            }
             else -> {
                 val list = intent?.getStringArrayListExtra(EXTRA_BLOCKED_PKGS)
                 if (!list.isNullOrEmpty()) {
@@ -225,6 +250,24 @@ class ContainmentService : Service() {
         return lastFgPkg
     }
 
+    private fun countRecentScrollEvents(targetPkg: String): Int {
+        if (!hasUsageStatsPermission(this)) return 0
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return 0
+        val now = System.currentTimeMillis()
+        val start = if (lastEventScanMs > 0L) lastEventScanMs else now - 1500L
+        lastEventScanMs = now
+        val events = usm.queryEvents(start, now) ?: return 0
+        val ev = UsageEvents.Event()
+        var count = 0
+        while (events.hasNextEvent()) {
+            events.getNextEvent(ev)
+            if (ev.packageName == targetPkg && ev.eventType == UsageEvents.Event.USER_INTERACTION) {
+                count += 1
+            }
+        }
+        return count
+    }
+
     private fun exitBlockedAppToHome() {
         try {
             val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -236,12 +279,15 @@ class ContainmentService : Service() {
         }
     }
 
-    /** Small pill at the top of a restricted app: today's minutes against the limit. */
-    private fun showOrUpdateReelsPill(minutes: Int, cap: Int) {
+    private var pillPkg: String = PKG_INSTAGRAM
+
+    private fun showOrUpdateReelsPill(watched: Int, cap: Int, pkg: String) {
+        pillPkg = pkg
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
-        val label = "Today: ${AppTime.label(minutes)} / ${AppTime.label(cap)}"
+        val appTag = if (pkg == PKG_YOUTUBE) "Shorts" else "Reels"
+        val label = "$appTag: $watched / $cap"
 
         val existing = reelsPillView
         if (existing != null) {
@@ -261,7 +307,29 @@ class ContainmentService : Service() {
             setTextColor(0xFF39D98A.toInt())
             textSize = 12f
         }
+        val plusBtn = Button(this).apply {
+            text = "+1"
+            textSize = 11f
+            minHeight = 0
+            minWidth = 0
+            setPadding(16, 4, 16, 4)
+            setOnClickListener {
+                // Manual count (mainly for YouTube Shorts): same rules as the automatic counter
+                val prefs = PlushiePrefs(this@ContainmentService)
+                val (next, crossed) = ReelsCounter.add(prefs.loadInitial(), pillPkg, 1)
+                prefs.save(next)
+                if (crossed) {
+                    TaskAlarmScheduler.showBreachNotification(
+                        this@ContainmentService,
+                        "Daily Reels/Shorts cap (${next.dailyReelsCap}) exceeded!"
+                    )
+                }
+                val tag = if (pillPkg == PKG_YOUTUBE) "Shorts" else "Reels"
+                tv.text = "$tag: ${next.dailyReelsWatched} / ${next.dailyReelsCap}"
+            }
+        }
         pill.addView(tv)
+        pill.addView(plusBtn)
 
         @Suppress("DEPRECATION")
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -274,8 +342,7 @@ class ContainmentService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -384,13 +451,13 @@ class ContainmentService : Service() {
         }
     }
 
-    // ---- Friction card: shown in a restricted app once today's time limit is reached ----
+    // ---- Friction card: shown when a reels app opens after the daily cap is reached ----
     private var frictionView: View? = null
     private var frictionShownAt = 0L
     private var frictionPassUntil = 0L
     private val frictionSeconds = 10
 
-    private fun showOrUpdateFriction(minutes: Int, cap: Int) {
+    private fun showOrUpdateFriction(watched: Int, cap: Int) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) return
         val wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         windowManager = wm
@@ -413,17 +480,17 @@ class ContainmentService : Service() {
             gravity = Gravity.CENTER
             setPadding(64, 64, 64, 64)
             setBackgroundColor(0xF50B100E.toInt())
-            isClickable = true      // swallow touches so the app underneath can't be used
+            isClickable = true      // swallow touches so the reel underneath can't be used
         }
         val title = TextView(this).apply {
-            text = "Time limit reached"
+            text = "Reel cap reached"
             setTextColor(0xFFE5B54B.toInt())
             textSize = 22f
             gravity = Gravity.CENTER
         }
         val body = TextView(this).apply {
             id = android.R.id.text1
-            text = "You've spent ${AppTime.label(minutes)} in these apps today. Your limit is ${AppTime.label(cap)}."
+            text = "You've watched $watched of $cap reels today."
             setTextColor(0xFFEAF3EE.toInt())
             textSize = 15f
             gravity = Gravity.CENTER
@@ -484,7 +551,7 @@ class ContainmentService : Service() {
         frictionView = null
     }
 
-    /** Choosing the Save Room over the restricted app gives the pet +3 bond, once a day. */
+    /** Choosing the Save Room over reels gives the pet +3 bond, once a day. */
     private fun giveFrictionBonusOncePerDay() {
         val day = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(java.util.Date())
         val fp = getSharedPreferences("save_room_friction", Context.MODE_PRIVATE)
@@ -517,8 +584,8 @@ class ContainmentService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-            .setContentTitle("Save Room Bio-Shield & app time")
-            .setContentText("Focus lock, and today's time in restricted apps")
+            .setContentTitle("Save Room Bio-Shield & Reels Pill")
+            .setContentText("Monitors focus lock & outside-focus Reels/Shorts")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setContentIntent(pi)

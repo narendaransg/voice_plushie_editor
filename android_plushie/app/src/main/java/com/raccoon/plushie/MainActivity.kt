@@ -63,7 +63,6 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -118,7 +117,6 @@ import com.raccoon.plushie.alarm.TimePickers
 import com.raccoon.plushie.data.SaveRoomBackup
 import com.raccoon.plushie.music.MusicDeck
 import com.raccoon.plushie.music.NowPlaying
-import com.raccoon.plushie.reels.AppTime
 import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.data.EasterEggClues
 import com.raccoon.plushie.update.AppUpdate
@@ -170,7 +168,7 @@ private enum class AppSection(val title: String) {
     RE_VAULT("RE Rewards"),
     MOTIVATION("Motivation"),
     LEVELS("30-Lv Loop"),
-    REELS_FRIENDS("App Time & Stats"),
+    REELS_FRIENDS("Reels & Stats"),
     HISTORY("History"),
     SETTINGS("Settings & Perms")
 }
@@ -546,6 +544,7 @@ fun SaveRoomApp(
     val soundEffects = remember { SaveRoomSoundEffects(context) }
 
     var state by remember { mutableStateOf(ReelsCounter.rollover(PlushieStorage.load(context))) }
+    var reelsWatcherOn by remember { mutableStateOf(ReelsCounter.watcherEnabled(context)) }
     var section by remember { mutableStateOf(AppSection.HOME) }
 
     // Deep links: jump straight to the section a notification or poster asked for
@@ -685,7 +684,7 @@ fun SaveRoomApp(
             )
             return
         }
-        // When a block ends the service keeps running in watch mode (app-time pill and pause card)
+        // When a block ends the service keeps running in watch mode (reels pill and friction card)
         // if the needed permissions are there; otherwise it stops.
         val keepWatching = !startFocus && hasUsageAccess(context) && Settings.canDrawOverlays(context)
         val intent = Intent(context, ContainmentService::class.java).apply {
@@ -864,12 +863,10 @@ fun SaveRoomApp(
                 Lifecycle.Event.ON_RESUME -> {
                     overlayGranted = Settings.canDrawOverlays(context)
                     usageGranted = hasUsageAccess(context)
-                    // Saved data is the source of truth: services (app-time watch, Leon overlay,
+                    reelsWatcherOn = ReelsCounter.watcherEnabled(context)
+                    // Saved data is the source of truth: services (reel counter, Leon overlay,
                     // pet care, focus shield) may have changed it while the app was away.
-                    // Today's app minutes are recounted from Android's own records.
-                    val loaded = PlushieStorage.load(context)
-                    val refreshed = if (usageGranted) AppTime.refresh(context, loaded).first else ReelsCounter.rollover(loaded)
-                    if (refreshed != loaded) PlushieStorage.save(context, refreshed)
+                    val refreshed = ReelsCounter.rollover(PlushieStorage.load(context))
                     if (refreshed != state) state = refreshed
                     sensorRig.start()
                 }
@@ -1812,20 +1809,48 @@ fun SaveRoomApp(
 
                         AppSection.REELS_FRIENDS -> ReelsAnalyticsScreen(
                             state = state,
-                            usageGranted = usageGranted,
-                            onOpenUsageSettings = {
+                            watcherOn = reelsWatcherOn,
+                            onEnableWatcher = {
                                 context.startActivity(
-                                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 )
                             },
-                            onSetCap = { minutes ->
+                            onLogReel = { delta ->
+                                val (next, crossed) = ReelsCounter.add(state, "", delta.coerceAtLeast(0))
+                                if (crossed) {
+                                    soundEffects.playBreachAlarm()
+                                    TaskAlarmScheduler.showBreachNotification(context, "Reels/Shorts cap exceeded (${next.dailyReelsWatched}/${next.dailyReelsCap})")
+                                } else {
+                                    soundEffects.playUiTap()
+                                }
+                                updateState { next }
+                            },
+                            onResetReels = {
                                 soundEffects.playUiTap()
-                                updateState { it.copy(dailyReelsCap = minutes.coerceIn(5, 240)) }
+                                updateState { s ->
+                                    val nextDay = s.reelsDaySeries.toMutableList().apply {
+                                        if (isNotEmpty()) this[lastIndex] = 0
+                                    }
+                                    // Resets today's count only. A breach still needs a herb or spray.
+                                    s.copy(
+                                        dailyReelsWatched = 0,
+                                        instaReelsToday = 0,
+                                        ytShortsToday = 0,
+                                        estimatedSessionReels = 0,
+                                        reelsDaySeries = nextDay
+                                    )
+                                }
+                            },
+                            onChangeCap = { delta ->
+                                updateState { it.copy(dailyReelsCap = (it.dailyReelsCap + delta).coerceIn(5, 80)) }
+                            },
+                            onChangeScrollRatio = { delta ->
+                                updateState { it.copy(scrollsPerReel = (it.scrollsPerReel + delta).coerceIn(1, 10)) }
                             },
                             onSaveInstaHandle = { handle ->
                                 triggerInkRibbonLedger()
                                 updateState { it.copy(linkedInstaHandle = handle.trim()) }
-                                scope.launch { snackbarHostState.showSnackbar("Instagram handle saved") }
+                                scope.launch { snackbarHostState.showSnackbar("Instagram handle linked for scroll-session tracking") }
                             },
                             onLinkGmail = { email ->
                                 triggerInkRibbonLedger()
@@ -2097,19 +2122,6 @@ private fun MusicDeckCard() {
             Text("MUSIC", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB5C7BE))
             val np = nowPlaying
             when {
-                !access && !Edition.FULL -> {
-                    Text("Open your music app without leaving focus. Music apps are never blocked.", fontSize = 13.sp)
-                    Text(
-                        "Play/pause/skip from here comes with the full version (installed from a laptop over USB).",
-                        fontSize = 11.sp,
-                        color = Color(0xFF9BB5A8)
-                    )
-                    OutlinedButton(onClick = {
-                        if (!MusicDeck.openMusicApp(context)) {
-                            android.widget.Toast.makeText(context, "No music app found", android.widget.Toast.LENGTH_SHORT).show()
-                        }
-                    }) { Text("Open music app", maxLines = 1) }
-                }
                 !access -> {
                     Text("Control Spotify or any music app from here, without leaving focus.", fontSize = 13.sp)
                     Text(
@@ -2231,30 +2243,11 @@ private fun MinimalHomeScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("UPDATE ${appUpdate.versionName} IS READY", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         if (appUpdate.notes.isNotBlank()) Text(appUpdate.notes, color = Color(0xFFEAF3EE), fontSize = 12.sp)
-                        if (Edition.FULL) {
-                            Text(
-                                "This is the full version: updates are installed over USB from the laptop (Android blocks them from the browser because of the music controls). Your progress stays.",
-                                color = Color(0xFF9BB5A8),
-                                fontSize = 11.sp
-                            )
-                        } else {
-                            val ctx = LocalContext.current
-                            Text(
-                                "Tap Download. When it finishes, open the file and tap Update. The first time, Android asks to allow your browser to install apps: allow it. Your progress stays.",
-                                color = Color(0xFF9BB5A8),
-                                fontSize = 11.sp
-                            )
-                            Button(
-                                onClick = {
-                                    runCatching {
-                                        ctx.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(appUpdate.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text("Download update", maxLines = 1, softWrap = false) }
-                        }
+                        Text(
+                            "Updates for this app are installed over USB from the laptop (Android blocks them from the browser because of the reel counter and music controls). Your progress stays.",
+                            color = Color(0xFF9BB5A8),
+                            fontSize = 11.sp
+                        )
                     }
                 }
             }
@@ -2448,8 +2441,8 @@ private fun MinimalHomeScreen(
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Latest Updates & Daily Challenges", fontWeight = FontWeight.Bold, color = Color(0xFF39D98A), fontSize = 13.sp, maxLines = 1, softWrap = false)
                     Text("• Focus Challenge: ${if (state.levelFocusDone) "Done" else "Complete 1 focus block"}", color = Color(0xFFEAF3EE), fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    Text("• App time: ${AppTime.label(state.dailyReelsWatched)} of ${AppTime.label(state.dailyReelsCap)} today", color = Color(0xFFEAF3EE), fontSize = 12.sp, maxLines = 1, softWrap = false)
-                    Text("• Update: daily time limit for Instagram & YouTube", color = Color(0xFFB5C7BE), fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    Text("• Reels Discipline: ${state.dailyReelsWatched}/${state.dailyReelsCap} watched today", color = Color(0xFFEAF3EE), fontSize = 12.sp, maxLines = 1, softWrap = false)
+                    Text("• Update: 30-Lv Overclock, 100% Dark Cacao & Scroll Counter active", color = Color(0xFFB5C7BE), fontSize = 11.sp, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -2516,7 +2509,7 @@ private fun MinimalHomeScreen(
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "App time: ${AppTime.label(state.dailyReelsWatched)} / ${AppTime.label(state.dailyReelsCap)} today",
+                        text = "Reels Trend: ${state.dailyReelsWatched} / ${state.dailyReelsCap} today",
                         color = if (state.dailyReelsWatched > state.dailyReelsCap) Color(0xFFFF5C6C) else Color(0xFF39D98A),
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
@@ -3458,7 +3451,7 @@ private fun LevelsLoopScreen(
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("1. Focus: ${tpl.focusGoalText} (${if (state.levelFocusDone) "Done" else "Pending"})", color = Color(0xFFEAF3EE))
-                    Text("2. App time: ${AppTime.label(state.dailyReelsWatched)} of ${AppTime.label(state.dailyReelsCap)} (${if (reelsOk) "OK" else "Over"})", color = Color(0xFFEAF3EE))
+                    Text("2. Reels Cap: ${state.dailyReelsWatched}/${state.dailyReelsCap} (${if (reelsOk) "OK" else "Over"})", color = Color(0xFFEAF3EE))
                     Row(
                         modifier = Modifier.fillMaxWidth().clickable { onToggleOutdoorTask() },
                         verticalAlignment = Alignment.CenterVertically,
@@ -3541,11 +3534,14 @@ private fun ReelsLineChart(values: List<Int>, modifier: Modifier = Modifier) {
 @Composable
 private fun ReelsAnalyticsScreen(
     state: PlushieState,
-    usageGranted: Boolean,
-    onOpenUsageSettings: () -> Unit,
-    onSetCap: (Int) -> Unit,
+    onLogReel: (Int) -> Unit,
+    onResetReels: () -> Unit,
+    onChangeCap: (Int) -> Unit,
+    onChangeScrollRatio: (Int) -> Unit,
     onSaveInstaHandle: (String) -> Unit,
-    onLinkGmail: (String) -> Unit
+    onLinkGmail: (String) -> Unit,
+    watcherOn: Boolean = false,
+    onEnableWatcher: () -> Unit = {}
 ) {
     var period by remember { mutableStateOf("Day") }
     var emailInput by remember(state.linkedGmail) { mutableStateOf(state.linkedGmail) }
@@ -3555,26 +3551,39 @@ private fun ReelsAnalyticsScreen(
         "Year" -> state.reelsYearSeries
         else -> state.reelsDaySeries
     }
-    val minutes = state.dailyReelsWatched
-    val cap = state.dailyReelsCap
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        if (!usageGranted) item {
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF241F12))) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = if (watcherOn) Color(0xFF13241B) else Color(0xFF241F12))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Daily time limit: needs usage access", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
                     Text(
-                        "Save Room reads how long apps were open from Android's own screen-time records. " +
-                            "It never sees what you watch, read or type.",
+                        if (watcherOn) "Automatic reel counter: ON" else "Automatic reel counter: OFF",
+                        fontWeight = FontWeight.Bold,
+                        color = if (watcherOn) Color(0xFF39D98A) else Color(0xFFE5B54B),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Text(
+                        "Counts Instagram reels automatically — one per new reel, never taps or feed scrolling. " +
+                            "YouTube Shorts: tap +1 on the pill. Android calls this an accessibility service; it can't read the screen, messages or typing, and stores only the daily counts.",
                         color = Color(0xFFB5C7BE),
                         fontSize = 11.sp
                     )
-                    Button(onClick = onOpenUsageSettings, modifier = Modifier.fillMaxWidth()) {
-                        Text("Allow usage access", maxLines = 1, softWrap = false)
+                    if (!watcherOn) {
+                        Text(
+                            "If Android says \"Restricted setting\": open App info → ⋮ (top right) → Allow restricted settings, then try again.",
+                            color = Color(0xFF9BB5A8),
+                            fontSize = 11.sp
+                        )
+                        Button(onClick = onEnableWatcher, modifier = Modifier.fillMaxWidth()) {
+                            Text("Turn on: Installed apps → Save Room reel counter", maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        Text("On OPPO/Realme phones: allow background running for Save Room in Battery settings, or Android may switch the counter off.", color = Color(0xFF9BB5A8), fontSize = 11.sp)
                     }
                 }
             }
@@ -3584,45 +3593,42 @@ private fun ReelsAnalyticsScreen(
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Today: ${AppTime.label(minutes)} / ${AppTime.label(cap)}",
+                        text = "Reels / Shorts Counter: ${state.dailyReelsWatched} / ${state.dailyReelsCap}",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (minutes >= cap) Color(0xFFFF5C6C) else Color(0xFF39D98A),
+                        color = if (state.dailyReelsWatched > state.dailyReelsCap) Color(0xFFFF5C6C) else Color(0xFF39D98A),
                         maxLines = 1,
                         softWrap = false
                     )
-                    LinearProgressIndicator(
-                        progress = { (minutes.toFloat() / cap.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = if (minutes >= cap) Color(0xFFFF5C6C) else Color(0xFF39D98A)
-                    )
                     Text(
-                        text = "Instagram ${AppTime.label(state.instaReelsToday)} · YouTube ${AppTime.label(state.ytShortsToday)}",
+                        text = "Instagram ${state.instaReelsToday} · YouTube ${state.ytShortsToday} · counted automatically today",
                         color = Color(0xFFEAF3EE),
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    Text(
-                        "Counts the time Instagram and YouTube are open on your screen (all of YouTube, not only Shorts). When you reach the limit, a pause card " +
-                            "appears; after 10 seconds you can still choose 5 more minutes. Music apps never count.",
-                        color = Color(0xFF9BB5A8),
-                        fontSize = 11.sp
+                    if (!watcherOn) Text(
+                        text = "Scroll-estimated Reels/Shorts: ${state.estimatedSessionReels} (${state.scrollsPerReel} scrolls ≈ 1 Reel)",
+                        color = Color(0xFFB5C7BE),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    Text("Daily limit", color = Color(0xFFB5C7BE), fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(15, 30, 45, 60, 90).forEach { m ->
-                            FilterChip(
-                                selected = cap == m,
-                                onClick = { onSetCap(m) },
-                                label = { Text("$m", maxLines = 1, softWrap = false) }
-                            )
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { onLogReel(1) }) { Text("+1 Reel", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { onLogReel(5) }) { Text("+5 Reels", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = onResetReels) { Text("Reset", maxLines = 1, softWrap = false) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = { onSetCap(cap - 5) }) { Text("-5 min", maxLines = 1, softWrap = false) }
-                        Text(AppTime.label(cap), color = Color(0xFFEAF3EE), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                        OutlinedButton(onClick = { onSetCap(cap + 5) }) { Text("+5 min", maxLines = 1, softWrap = false) }
+                        Text("Daily Cap:", color = Color(0xFFB5C7BE), maxLines = 1, softWrap = false)
+                        OutlinedButton(onClick = { onChangeCap(-5) }) { Text("-5", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { onChangeCap(5) }) { Text("+5", maxLines = 1, softWrap = false) }
                     }
-                    Text("On OPPO/Realme phones, allow background running for this app so the pause card can appear. The minutes stay right either way.", color = Color(0xFF7F978B), fontSize = 10.sp)
+                    if (!watcherOn) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Scrolls/Reel:", color = Color(0xFFB5C7BE), maxLines = 1, softWrap = false)
+                        OutlinedButton(onClick = { onChangeScrollRatio(-1) }) { Text("-1", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { onChangeScrollRatio(1) }) { Text("+1", maxLines = 1, softWrap = false) }
+                    }
                 }
             }
         }
@@ -3630,7 +3636,7 @@ private fun ReelsAnalyticsScreen(
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Minutes in restricted apps ($period)", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
+                    Text("Personal Reels Trend ($period)", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Day", "Month", "Year").forEach { p ->
                             FilterChip(
@@ -3661,7 +3667,7 @@ private fun ReelsAnalyticsScreen(
                         enabled = instaInput.isNotBlank(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Save Instagram handle", maxLines = 1, softWrap = false)
+                        Text("Link Handle for Scroll Tracking", maxLines = 1, softWrap = false)
                     }
                     OutlinedTextField(
                         value = emailInput,
@@ -3748,33 +3754,6 @@ private fun SettingsAndPermissionsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        item {
-            val ctx = LocalContext.current
-            val versionName = remember {
-                runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
-            }
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "Version $versionName · ${if (Edition.FULL) "Full" else "Lite"}",
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFEAF3EE),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    Text(
-                        if (Edition.FULL) {
-                            "Full version: includes music controls. Updates are installed over USB from a laptop."
-                        } else {
-                            "Lite version: everything except music play/pause controls. Updates download from the app. " +
-                                "The full version is installed from a laptop over USB; your progress carries over."
-                        },
-                        color = Color(0xFF9BB5A8),
-                        fontSize = 11.sp
-                    )
-                }
-            }
-        }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3869,7 +3848,7 @@ private fun SettingsAndPermissionsScreen(
                     Text("Android System Permissions", fontWeight = FontWeight.Bold, color = Color(0xFFEAF3EE), maxLines = 1, softWrap = false)
                     Text("Notifications (Android 13+): ${if (notifGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp, maxLines = 1, softWrap = false)
                     Text("Display over other apps: ${if (overlayGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp, maxLines = 1, softWrap = false)
-                    Text("Usage access (app time & lock): ${if (usageGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp, maxLines = 1, softWrap = false)
+                    Text("Usage access (Reels/Shorts & lock): ${if (usageGranted) "Granted" else "Needs Action"}", color = Color(0xFFB5C7BE), fontSize = 13.sp, maxLines = 1, softWrap = false)
                     if (!notifGranted) {
                         Button(onClick = onRequestNotifPerm, modifier = Modifier.fillMaxWidth()) {
                             Text("Grant Notification Permission", maxLines = 1, softWrap = false)

@@ -74,7 +74,29 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="specialUse" />
-        <!-- Music controls (notification access) are in the FULL edition only: src/full/AndroidManifest.xml.
-             No accessibility service: the daily time limit uses usage access. -->
+        <!-- Music controls only: lets the app see the playing track. Notifications are ignored. -->
+        <service
+            android:name=".music.MediaListener"
+            android:exported="true"
+            android:label="Save Room music controls"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Reel counter: only "a swipe happened" in Instagram/YouTube. Cannot read the screen. -->
+        <service
+            android:name=".reels.ReelsWatcherService"
+            android:exported="true"
+            android:label="Save Room reel counter"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/reels_watcher_config" />
+        </service>
     </application>
 </manifest>

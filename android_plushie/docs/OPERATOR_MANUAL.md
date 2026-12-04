@@ -57,8 +57,8 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
 - It asks for the key password twice. For the second prompt, press Enter if it's the same.
 - **What it does:**
   1. sets the version;
-  2. builds two signed, shrunk APKs: FULL and LITE (about 16 MB each);
-  3. copies them to `~/voice_plushie_editor/release/`: `SaveRoom-1.0.apk` + `SaveRoom.apk` (FULL) and `SaveRoom-lite-1.0.apk` + `SaveRoom-lite.apk` (LITE);
+  2. builds a signed, shrunk APK (about 12 MB);
+  3. copies it to `~/voice_plushie_editor/release/SaveRoom-1.0.apk` and `SaveRoom.apk`;
   4. commits and tags `v1.0` locally;
   5. updates `~/save-room-feed/version.json` locally.
 
@@ -67,12 +67,12 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
   1. `git push && git push origin v1.0`
   2. Publish the GitHub release. The quickest way is the gh CLI (setup in Part G):
      ```bash
-     gh release create v1.0 ~/voice_plushie_editor/release/SaveRoom.apk ~/voice_plushie_editor/release/SaveRoom-lite.apk ~/voice_plushie_editor/release/u-got-this-usb-kit-1.0.zip \
+     gh release create v1.0 ~/voice_plushie_editor/release/SaveRoom.apk ~/voice_plushie_editor/release/u-got-this-usb-kit-1.0.zip \
        --repo narendaransg/save-room-feed --title 'u got this!!! 1.0' --notes 'First release.' --latest
      ```
      Or in the browser: github.com/narendaransg/save-room-feed → **Releases → Draft a new release**:
      - tag: `v1.0`
-     - attach `release/SaveRoom.apk` and `release/SaveRoom-lite.apk`. The names must be exactly these.
+     - attach `release/SaveRoom.apk`. The name must be exactly `SaveRoom.apk`.
      - click **Publish**.
   3. **Only after the release shows "Latest"** on the releases page: `cd ~/save-room-feed && git add version.json && git commit -m "Release 1.0" && git push`
 
@@ -88,15 +88,11 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
 
 ## Part B: giving it to her (first install)
 
-**Which edition?**
-- **LITE** (recommended to start): everything except music play/pause. She installs it from her phone with a link; updates come from a Download button in the app. Send her `tools/lite-kit/HOW_TO_INSTALL_LITE.txt` (also inside the USB kit and the gift zip), or just the link:
-  `https://github.com/narendaransg/save-room-feed/releases/latest/download/SaveRoom-lite.apk`
-- **FULL:** adds music controls. Installed over USB (Play Protect blocks browser installs of it), two ways:
-
-**FULL, over USB:**
+**Two ways, both over USB:**
 - **With your laptop:** steps 1–5 below.
 - **On any Windows PC, without you there:** send her the kit zip that `release.sh` makes (`release/u-got-this-usb-kit-<version>.zip`). Inside, `HOW_TO_INSTALL.txt` walks anyone through it: download Google's platform-tools once, turn on USB debugging, double-click `install.bat`. The same text is in `docs/INSTALL_WITH_USB.md`.
 
+Use **USB and adb** for the first install. It's the cleanest way, and it avoids Android 13's "Restricted setting" block on the reel counter.
 
 1. **On her phone:** Settings → About phone → tap **Build number** 7 times. Then Settings → Developer options → **USB debugging** on.
 2. **PowerShell (admin):**
@@ -104,13 +100,13 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
    - `usbipd bind --busid <ID>`, then `usbipd attach --wsl --busid <ID>`.
 3. **WSL:**
    - `adb devices`. Tap **Allow** on her phone.
-   - `adb install ~/voice_plushie_editor/release/SaveRoom-1.2.apk`
+   - `adb install ~/voice_plushie_editor/release/SaveRoom-1.0.apk`
 4. **Keep USB debugging on.** Updates are installed the same way (Part D). It's only reachable over a cable you plug in and she approves.
 5. **Walk her through setup:**
    - the gate (her name, any keycode);
-   - the permissions: notifications, usage access (the daily time limit), display over other apps (time pill, pause card);
-   - the daily limit: Comms → Stats → pick minutes;
-   - music controls (FULL only);
+   - the permissions: notifications, usage access, display over other apps;
+   - the reel counter: Comms → Stats → Turn on;
+   - music controls;
    - **on OPPO, Realme, OnePlus, Vivo or Xiaomi phones:** Settings → Battery → Save Room → allow background running.
 6. **Give her the guide:** send `docs/USER_GUIDE.md`, or a PDF of it. Its "Secrets" page holds the riddles.
 
@@ -133,18 +129,18 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 
 ## Part D: making and shipping an update
 
-**How updates reach each edition.** Google Play Protect automatically blocks installing apps from a browser, chat or file manager when they declare accessibility, a notification listener or SMS reading, because those are often abused for fraud. FULL has a notification listener (music controls), so it updates over USB; adb isn't affected. LITE has none of them, so its update card has a **Download** button and she updates it herself.
+**Why updates go over USB.** Google Play Protect automatically blocks installing apps from a browser or another app when they use accessibility or a notification listener, because those permissions are often abused for fraud. Ours uses both: the reel counter and the music controls. adb over USB isn't affected. So the phone can learn about an update remotely, but installing always happens from the laptop.
 
 1. **Make the change:** yourself, or with Claude or Mikasa helping. Work as patches.
-2. **Test on your phone** without releasing: `tools/try_on_phone.sh full` (or `lite`; `lite-file` tests the Play Protect path).
+2. **Test with a debug build** on your phone: `./gradlew clean && plushie build`.
 3. **Commit:** `git add -A && git commit -m '...' && git push`
 4. **Release:** `tools/release.sh 1.1 'One line: what is new'`, then its publish steps:
    1. push the code and tag;
-   2. create the GitHub release with `SaveRoom.apk` and `SaveRoom-lite.apk` and check it says **Latest**;
+   2. create the GitHub release with `SaveRoom.apk` and check it says **Latest**;
    3. push `version.json`.
 
-   Her app then shows **"Update 1.1 is ready"** on home. On LITE she taps **Download** and she's done.
-5. **FULL only, install on her phone:** connect USB (Part B, steps 1–3; USB debugging stays on), then:
+   Her app then shows **"Update 1.1 is ready"** on home, so she knows to bring her phone over.
+5. **Install on her phone:** connect USB (Part B, steps 1–3; USB debugging stays on), then:
    ```bash
    cd ~/voice_plushie_editor/android_plushie && tools/update_phone.sh
    ```
@@ -154,7 +150,7 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 
 **Never** change `applicationId` (`com.raccoon.plushie`), and never sign with a different key. Either one breaks updates.
 
-**Rule for new features:** anything needing accessibility, notification access or SMS goes in `app/src/full` behind `Edition.FULL`, never in `src/main`, or LITE stops installing from the browser.
+**Optional: appeal.** If you want browser updates to work one day, you can file a Play Protect appeal explaining the app is a personal focus app and why it uses accessibility (counting reels, with no screen content) and notification access (music controls only). If it's accepted, browser installs would stop being blocked. No code change is needed.
 
 ---
 
@@ -163,13 +159,14 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 | Problem | Fix |
 |---|---|
 | Build fails with `Zone.Identifier` | `find . -name '*:Zone.Identifier' -delete` |
-| "No phone connected" / hangs at "waiting for device" | Reconnect USB: in PowerShell (admin), `usbipd attach --wsl --busid 2-5` |
+| `plushie build` hangs at "waiting for device" | Reconnect USB: in PowerShell (admin), `usbipd attach --wsl --busid 2-5` |
 | APK is suddenly huge (100+ MB) | Debug builds keep dead space: run `./gradlew clean` and build again |
-| Pause card or time pill doesn't appear | Usage access and Display over other apps must be on. Allow background running in Battery settings. The minutes are still right (they come from Android's records). |
+| Reel counter stops counting | Phone Settings → Accessibility → Save Room reel counter → off, then on. Allow background running in Battery settings. |
+| "Restricted setting" when enabling the counter | App info → ⋮ (top right) → Allow restricted settings |
 | Poster doesn't appear | Check the raw URL in a browser, wait 5 minutes, then close and reopen the app. Check `--days` hasn't expired it. |
-| No "update is ready" card | `version_code` in `version.json` must be **higher** than the installed one, and `apk_url` (FULL) / `lite_apk_url` (LITE) must point to `save-room-feed/releases/...` |
+| No "update is ready" card | `version_code` in `version.json` must be **higher** than the installed one, and `apk_url` must point to `save-room-feed/releases/...` |
 | Update won't install ("App not installed") | It was signed with a different key, or the APK is a debug build. Always use `tools/release.sh`. |
-| "Harmful app blocked" / Play Protect blocks the install | Expected for FULL from a browser or file: install over USB (`tools/update_phone.sh`). For LITE it should not happen: check the file is `SaveRoom-lite.apk`, and that nothing new in `src/main` declares a blocked permission. |
+| "Harmful app blocked" / Play Protect blocks the install | Expected when installing from a browser or file. Install over USB: `tools/update_phone.sh` |
 | Release build crashes but debug works | Code shrinking removed something. Add a `-keep` rule in `app/proguard-saveroom.pro`. |
 | A sprite shows as "St.1" or "BREACH" text | A drawable is missing or misnamed. Names must be `[a-z0-9_]`. See HANDOFF "Gotchas". |
 | Terminal stuck at `dquote>` after a command with `!` | zsh treats `!!` as "repeat last command". Press Ctrl+C, use single quotes, or add `setopt NO_BANG_HIST` to `~/.zshrc` once |
@@ -184,7 +181,7 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
   cd ~/mikasa && git add docs/scrolls/plushie.md && git commit -m "scroll: plushie app runbook"
   ```
   The commit hook re-indexes, so Mikasa can answer from it.
-- **Good questions to ask Mikasa:** "how do I send a poster", "steps to release 1.2", "lite or full, which do I send?".
+- **Good questions to ask Mikasa:** "how do I send a poster", "steps to release 1.2", "reel counter stopped, what now".
 - **For code changes**, give Claude (or Mikasa's cloud bridge) `docs/HANDOFF.md` plus the file you want changed. Ask for a patch. Apply it with `git apply --check` first.
 - **Privacy rule:** her app data never goes to Mikasa or anywhere else unless she chooses to share it.
 

@@ -1,16 +1,10 @@
 u got this!!!  -  How to install (or update) using a USB cable
 =================================================================
 
-This installs the FULL version: everything, including play/pause/skip for
-your music app.
-
-Don't have a laptop handy? The LITE version (everything except the music
-buttons) installs from the phone alone: see HOW_TO_INSTALL_LITE.txt. You can
-switch later; your progress stays.
-
-Why a cable for FULL? The music controls need "notification access". Android
-protects you by blocking apps with that from a download or a chat app.
-Installing from a computer over a cable is allowed, and it's safe.
+Why a cable? This app has two special helpers: a reel counter and music
+controls. Android protects you by blocking apps like this when they come from
+a download or a chat app. Installing from a computer over a cable is allowed,
+and it's safe.
 
 You need: a Windows laptop or PC, your phone, and a USB cable that can carry
 data. (Some cheap cables only charge. If the phone isn't found, try another
@@ -23,8 +17,6 @@ STEP 1 - Get the installer ready on the computer (one time, 3 minutes)
 -----------------------------------------------------------------
  1. Unzip the kit you received. You get a folder with:
       install.bat, SaveRoom.apk, HOW_TO_INSTALL.txt
-    (SaveRoom.apk is the FULL version. Don't use SaveRoom-lite.apk here:
-    install.bat looks for SaveRoom.apk.)
  2. Download "SDK Platform-Tools for Windows" from Google's official page:
       https://developer.android.com/tools/releases/platform-tools
     (accept the terms. It's a small zip from Google.)
@@ -64,8 +56,8 @@ After installing - first time only
 -----------------------------------------------------------------
  - Allow the permissions the app asks for. The user guide explains each one.
  - OPPO, Realme, OnePlus, Vivo, Xiaomi: Settings -> Battery -> u got this!!!
-   -> allow background activity. Otherwise the time pill and the pause card
-   may not appear. (Your minutes are still counted right.)
+   -> allow background activity. Otherwise the phone may stop the reel
+   counter.
  - You can leave USB debugging on for future updates. It only works over a
    cable that you plug in and approve.
 
