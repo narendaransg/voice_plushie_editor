@@ -873,11 +873,23 @@ fun SaveRoomApp(
     }
 
     var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
-    LaunchedEffect(Unit) {
-        activePoster = RemotePosterRepository.fetchActivePoster(context, UpdateChecker.installedVersionCode(context).toInt())
+    // Posters and updates: fetched on start, every time the app comes back to the screen
+    // (e.g. from a poster notification), and every 5 minutes while it stays open.
+    var feedRefreshes by remember { mutableIntStateOf(0) }
+    LaunchedEffect(feedRefreshes) {
+        val fresh = RemotePosterRepository.fetchActivePoster(context, UpdateChecker.installedVersionCode(context).toInt())
+        if (fresh?.posterId != activePoster?.posterId) activePoster = fresh
         activePoster?.let { PosterNotifier.markSeen(context, it.posterId) }      // seen here: no notification later
-        appUpdate = UpdateChecker.check(context)
-        appUpdate?.let { PosterNotifier.markVersionSeen(context, it.versionCode) }
+        UpdateChecker.check(context)?.let {
+            appUpdate = it
+            PosterNotifier.markVersionSeen(context, it.versionCode)
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(5 * 60_000L)
+            feedRefreshes++
+        }
     }
 
     LaunchedEffect(squeezeScale) {
@@ -901,6 +913,7 @@ fun SaveRoomApp(
                     val refreshed = if (usageGranted) AppTime.refresh(context, loaded).first else ReelsCounter.rollover(loaded)
                     if (refreshed != loaded) PlushieStorage.save(context, refreshed)
                     if (refreshed != state) state = refreshed
+                    feedRefreshes++                                   // look for new posters
                     sensorRig.start()
                 }
                 Lifecycle.Event.ON_PAUSE -> sensorRig.stop()
