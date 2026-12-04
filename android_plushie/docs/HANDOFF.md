@@ -1,5 +1,7 @@
 # u got this!!! (the Save Room app): developer handoff
 
+> **Start here for any change:** [`PROCEDURES.md`](PROCEDURES.md) (standard procedures P0–P10). New pets and trees: [`templates/`](templates/).
+
 Read this first when you, or an AI helper, pick the app up again. For step-by-step operations (posters, releases, first install) see `OPERATOR_MANUAL.md`.
 
 ## What it is

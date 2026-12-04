@@ -1,5 +1,7 @@
 # u got this!!!: operator manual
 
+> **Start here for any change:** [`PROCEDURES.md`](PROCEDURES.md) (standard procedures P0–P10). New pets and trees: [`templates/`](templates/).
+
 The app is called **u got this!!!** on her phone. Inside it, the Save Room is the name of the base.
 
 Your step-by-step runbook for running the app: first-time setup, giving it to her, posters, updates, and what to do when something breaks. Mikasa has a copy of this as a scroll (`plushie`), so you can ask it, for example "how do I send a poster?".

@@ -1,6 +1,12 @@
 # Scroll: plushie (the "u got this!!!" app, Save Room inside)
 
-description: How to run the Save Room Android app (com.raccoon.plushie): posters, releases and updates, first install on her phone, the signing key, troubleshooting. The full runbook is OPERATOR_MANUAL.md in ~/voice_plushie_editor/android_plushie/docs.
+description: How to run the Save Room Android app (com.raccoon.plushie): posters, releases and updates, first install on her phone, the signing key, troubleshooting. The standard procedures are in the plushie-procedures scroll; templates for new pets and trees are in plushie-new-pet and plushie-new-tree. The full runbook is OPERATOR_MANUAL.md in ~/voice_plushie_editor/android_plushie/docs.
+
+## Where to look
+- **Any change, release, hotfix or rollback:** the `plushie-procedures` scroll (P0–P10 and the definition of done).
+- **New pet / new tree:** the `plushie-new-pet` and `plushie-new-tree` scrolls (prompts, file names, the one line of code).
+- **Art:** `python3 tools/import_art.py <folder> <map.txt>` checks, renames and converts generated images; prompts in `plushie-asset-prompts`.
+- **Keep these scrolls current:** `tools/sync_mikasa.sh` after every release.
 
 ## Quick commands
 - **Try changes on my phone:** `cd ~/voice_plushie_editor/android_plushie && tools/try_on_phone.sh` (or `tools/try_on_phone.sh file` to test the Play Protect path). Attach USB first: `usbipd attach --wsl --busid 2-5` in admin PowerShell.
