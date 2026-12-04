@@ -29,7 +29,13 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 - `--badge "TEXT"` sets the small label above the title. The default is "ADMIN VERIFIED".
 - **Limits:** title 120 characters, message 600, button 28. The tool refuses anything longer.
 - The app shows the **newest live poster**. When there's no internet, or no live poster, it shows one of its 10 built-in spotlights.
-- After a push, GitHub can take about 5 minutes to serve the new file. Phones see it the next time the app opens.
+- After a push, GitHub can take about 5 minutes to serve the new file.
+- **Her phone shows it as a notification** within about 25 minutes, even if the app is closed (each poster once). Tapping it opens the app (or the poster's `--cta` section). If she opens the app first, she sees it on home instead.
+- **Quiet hours:** a poster pushed between 23:00 and 07:00 notifies at 07:00. Add `--anytime` to notify straight away:
+  ```bash
+  python3 tools/make_poster.py add "Happy birthday!!" "u got this, today and every day." --anytime --days 2
+  ```
+- It never interrupts a focus block: it arrives when the block ends.
 
 To take a poster down: `python3 tools/make_poster.py remove <poster_id>`, then commit and push.
 

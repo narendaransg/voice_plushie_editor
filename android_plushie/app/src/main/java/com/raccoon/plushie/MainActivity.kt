@@ -125,6 +125,7 @@ import com.raccoon.plushie.crate.Rarity
 import com.raccoon.plushie.event.OutbreakOps
 import com.raccoon.plushie.focus.Countdown
 import com.raccoon.plushie.focus.FocusLog
+import com.raccoon.plushie.poster.PosterNotifier
 import com.raccoon.plushie.reels.AppTime
 import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.data.EasterEggClues
@@ -874,7 +875,9 @@ fun SaveRoomApp(
     var appUpdate by remember { mutableStateOf<AppUpdate?>(null) }
     LaunchedEffect(Unit) {
         activePoster = RemotePosterRepository.fetchActivePoster(context, UpdateChecker.installedVersionCode(context).toInt())
+        activePoster?.let { PosterNotifier.markSeen(context, it.posterId) }      // seen here: no notification later
         appUpdate = UpdateChecker.check(context)
+        appUpdate?.let { PosterNotifier.markVersionSeen(context, it.versionCode) }
     }
 
     LaunchedEffect(squeezeScale) {

@@ -26,6 +26,7 @@ import com.raccoon.plushie.MainActivity
 import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.data.PlushiePrefs
 import com.raccoon.plushie.music.MusicDeck
+import com.raccoon.plushie.poster.PosterNotifier
 import com.raccoon.plushie.reels.AppTime
 import com.raccoon.plushie.overlay.LeonOverlayService
 
@@ -66,6 +67,7 @@ class ContainmentService : Service() {
             val prefs = PlushiePrefs(this@ContainmentService)
             val cur = prefs.loadInitial()
             val fgPkg = detectForegroundPackage()
+            PosterNotifier.maybeCheck(this@ContainmentService, cur.isTimerRunning && !cur.timerModeBreak)
 
             if (!cur.isTimerRunning || cur.timerModeBreak) {
                 removeShieldOverlay()

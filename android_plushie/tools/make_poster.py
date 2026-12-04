@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Make, list and remove Save Room posters in the public feed repo (~/save-room-feed by default).
 
-  python3 tools/make_poster.py add "Title" "Message" [--cta SECTION "Button text"] [--days N] [--badge TEXT]
+  python3 tools/make_poster.py add "Title" "Message" [--cta SECTION "Button text"] [--days N] [--badge TEXT] [--anytime]
   python3 tools/make_poster.py list
   python3 tools/make_poster.py remove POSTER_ID
   python3 tools/make_poster.py sections          # valid --cta sections
 
 Then publish:  cd ~/save-room-feed && git add posters.json && git commit -m "poster" && git push
-Phones pick it up the next time the app opens (GitHub can take ~5 minutes to refresh).
+Phones get it as a notification within about 25 minutes (GitHub refresh ~5 min + the app's 20-minute check),
+and see it on the home screen when the app opens. Between 23:00 and 07:00 the notification waits until 07:00,
+unless you add --anytime (for a midnight wish).
 Set FEED_DIR to use another folder. This script never pushes by itself.
 """
 import json, os, re, sys, time
@@ -52,6 +54,8 @@ def add(args):
             p["target_section"], p["cta_label"] = sec, label; i += 3
         elif rest[i] == "--days" and i + 1 < len(rest):
             p["expires_at"] = int((time.time() + float(rest[i + 1]) * 86400) * 1000); i += 2
+        elif rest[i] == "--anytime":
+            p["notify_anytime"] = True; i += 1
         elif rest[i] == "--badge" and i + 1 < len(rest):
             check_len("badge", rest[i + 1]); p["badge_tag"] = rest[i + 1]; i += 2
         else:

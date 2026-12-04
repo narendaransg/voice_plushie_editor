@@ -22,7 +22,9 @@ data class SaveRoomPoster(
     val expiresAtEpochMs: Long = Long.MAX_VALUE,
     // Deep link: which AppSection the poster's button opens (e.g. "SANCTUARY"), and its label
     val targetSection: String = "",
-    val ctaLabel: String = ""
+    val ctaLabel: String = "",
+    // Notify even during quiet hours (23:00–07:00), e.g. a midnight birthday wish
+    val notifyAnytime: Boolean = false
 )
 
 @Immutable
@@ -325,7 +327,8 @@ object RemotePosterRepository {
             minVersionCode = obj.optInt("min_version", 1),
             expiresAtEpochMs = obj.optLong("expires_at", Long.MAX_VALUE),
             targetSection = obj.optString("target_section", "").trim().take(32),
-            ctaLabel = obj.optString("cta_label", "").trim().take(28)
+            ctaLabel = obj.optString("cta_label", "").trim().take(28),
+            notifyAnytime = obj.optBoolean("notify_anytime", false)
         )
     }
 }

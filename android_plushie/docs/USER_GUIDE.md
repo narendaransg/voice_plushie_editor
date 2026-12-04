@@ -91,7 +91,7 @@ A **breach** happens if you break focus during a block or go over your daily app
   - daily crate still sealed (from 5 pm), streak not done yet (from 7 pm), garden ready to sell: once a day each, 10:00–21:30.
 
   Turn them off in Settings → *Pet care & daily reminders*.
-- **Creator posters** also arrive as a notification, at most one a day. To turn just those off: phone Settings → Apps → u got this!!! → Notifications → *Creator posters*.
+- **Creator posters and new versions** arrive as notifications (never during a focus block, and not between 23:00 and 07:00). To turn just those off: phone Settings → Apps → u got this!!! → Notifications → *Creator posters*.
 - **Leon overlay** (Settings → Opt-In Floating Overlay) is a little floating helper. You can start or pause focus, pet or feed your pet, or jump into the app from anywhere. It uses the same rules as the app.
 
 ## 9. Permissions, and why

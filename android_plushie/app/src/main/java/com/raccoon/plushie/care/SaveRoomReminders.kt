@@ -38,6 +38,7 @@ object SaveRoomReminders {
     private fun todayKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
     fun check(context: Context, s: PlushieState) {
+        PosterNotifier.maybeCheck(context, s.isTimerRunning)       // creator posters: independent of reminder settings
         if (!s.careAlertsEnabled || s.isTimerRunning) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -71,7 +72,6 @@ object SaveRoomReminders {
                 else "This week: ${FocusLog.label(total)} focused. Best day: ${labels[bestI]} (${FocusLog.label(days[bestI])}). u got this!!!"
             fireOnce(context, "weekly", today, ID_WEEKLY, "Your week in the Save Room", text, "REELS_FRIENDS", "stats")
         }
-        PosterNotifier.maybeCheck(context, minutes)
 
         if (minutes < 10 * 60 || minutes > 21 * 60 + 30) return   // quiet hours for the rest
 
