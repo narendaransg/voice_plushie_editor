@@ -212,7 +212,7 @@ enum class DarkChocTier(
     val buffText: String,
     val rarityTag: String
 ) {
-    CHOC_55("choc_55", "55% Cacao Reserve", 55, "choc_55", "+15% Pet Bond & +20 Fullness", "Common"),
+    CHOC_55("choc_55", "55% Cacao Reserve", 55, "choc_55", "+15% Pet Bond", "Common"),
     CHOC_70("choc_70", "70% Bitter Save", 70, "choc_70", "+40 Instant Focus Points (FP)", "Uncommon"),
     CHOC_85("choc_85", "85% Velvet Focus", 85, "choc_85", "+2 Growth Ticks on Selected Garden Slot", "Rare"),
     CHOC_99("choc_99", "99% Noir Elixir", 99, "choc_99", "Cures Breach + +1 Ink Ribbon & +65 FP", "Epic"),
@@ -344,7 +344,25 @@ data class PlushieState(
         TodoItem("t2", "10-min outdoor sunlight / balcony break", false),
         TodoItem("t3", "Keep daily app time under the limit", false)
     ),
-    val history: List<CompletedEventRecord> = emptyList()
+    val history: List<CompletedEventRecord> = emptyList(),
+    // 1.3: a paused block survives the app closing
+    val pausedRemainingSec: Int = 0,
+    // 1.3: focus history per day (yyyy-MM-dd), see FocusLog
+    val focusByDay: Map<String, Int> = emptyMap(),
+    val focusBlocksByDay: Map<String, Int> = emptyMap(),
+    val focusFpByDay: Map<String, Int> = emptyMap(),
+    // 1.3: three meals a day, see PetMeals (bit 0 breakfast, 1 lunch, 2 dinner)
+    val petMealsDayKey: String = "",
+    val petMealsFed: Int = 0,
+    val petMealsPenalized: Int = 0,
+    val lastFedMs: Long = 0L,
+    // 1.3: daily crate rarity of today's opening, and the weekly event (see OutbreakOps)
+    val lastMysteryBoxRarity: String = "",
+    val eventDropDayKey: String = "",
+    val eventBlocksDayKey: String = "",
+    val eventBlocks: Int = 0,
+    val eventBadges: Int = 0,
+    val eventBadgeDayKey: String = ""
 ) {
     val templateLevel: Int get() = ((sanctuaryLevel.coerceAtLeast(1)) - 1) % 30 + 1
     val prestigeCycle: Int get() = ProgressionCatalog.prestigeCycle(sanctuaryLevel)
@@ -390,6 +408,13 @@ data class PlushieState(
 object PlushieStorage {
     private const val PREFS_NAME = "save_room_plushie_v2"
     private const val KEY_JSON = "state_json"
+
+    private fun intMap(o: JSONObject?): Map<String, Int> {
+        if (o == null) return emptyMap()
+        val m = mutableMapOf<String, Int>()
+        o.keys().forEach { k -> m[k] = o.optInt(k, 0).coerceAtLeast(0) }
+        return m
+    }
 
     private fun jsonArrayToIntList(arr: JSONArray?, fallback: List<Int>): List<Int> {
         if (arr == null || arr.length() == 0) return fallback
@@ -609,7 +634,21 @@ object PlushieStorage {
                 posterAdminId = obj.optString("posterAdminId", "narendaransg"),
                 posterSigningKey = obj.optString("posterSigningKey", ""),
                 tasks = tasks,
-                history = hist
+                history = hist,
+                pausedRemainingSec = obj.optInt("pausedRemainingSec", 0).coerceIn(0, 180 * 60),
+                focusByDay = intMap(obj.optJSONObject("focusByDay")),
+                focusBlocksByDay = intMap(obj.optJSONObject("focusBlocksByDay")),
+                focusFpByDay = intMap(obj.optJSONObject("focusFpByDay")),
+                petMealsDayKey = obj.optString("petMealsDayKey", ""),
+                petMealsFed = obj.optInt("petMealsFed", 0) and 7,
+                petMealsPenalized = obj.optInt("petMealsPenalized", 0) and 7,
+                lastFedMs = obj.optLong("lastFedMs", 0L),
+                lastMysteryBoxRarity = obj.optString("lastMysteryBoxRarity", ""),
+                eventDropDayKey = obj.optString("eventDropDayKey", ""),
+                eventBlocksDayKey = obj.optString("eventBlocksDayKey", ""),
+                eventBlocks = obj.optInt("eventBlocks", 0).coerceAtLeast(0),
+                eventBadges = obj.optInt("eventBadges", 0).coerceAtLeast(0),
+                eventBadgeDayKey = obj.optString("eventBadgeDayKey", "")
             )
         }.getOrElse { PlushieState() }
     }
@@ -709,6 +748,20 @@ object PlushieStorage {
             put("posterFeedUrl", state.posterFeedUrl)
             put("posterAdminId", state.posterAdminId)
             put("posterSigningKey", state.posterSigningKey)
+            put("pausedRemainingSec", state.pausedRemainingSec)
+            put("focusByDay", JSONObject(state.focusByDay))
+            put("focusBlocksByDay", JSONObject(state.focusBlocksByDay))
+            put("focusFpByDay", JSONObject(state.focusFpByDay))
+            put("petMealsDayKey", state.petMealsDayKey)
+            put("petMealsFed", state.petMealsFed)
+            put("petMealsPenalized", state.petMealsPenalized)
+            put("lastFedMs", state.lastFedMs)
+            put("lastMysteryBoxRarity", state.lastMysteryBoxRarity)
+            put("eventDropDayKey", state.eventDropDayKey)
+            put("eventBlocksDayKey", state.eventBlocksDayKey)
+            put("eventBlocks", state.eventBlocks)
+            put("eventBadges", state.eventBadges)
+            put("eventBadgeDayKey", state.eventBadgeDayKey)
             put("tasks", JSONArray().apply {
                 state.tasks.forEach { t ->
                     put(JSONObject().apply {

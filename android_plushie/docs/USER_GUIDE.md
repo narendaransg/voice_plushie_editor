@@ -29,9 +29,10 @@ The small pills under the top bar switch between the pages inside a tab.
 - **Start Focus**, or hold the phone **face-down for 1.5 seconds**.
 - **While a block runs**, the home screen goes calm. You see the clock, the task you're working on and your music controls, and nothing else.
 - **The shield:** if you open Instagram or YouTube during a block, you get a 10-second warning, then you're sent back.
-- **Ending a block:**
-  - **End block** finishes it and gives you the reward.
-  - **Pause** stops the clock without ending the block.
+- **Pause** stops the clock. Your progress is saved, even if the app is closed: home shows **Resume** and **End block**.
+- **Ending a block early** asks first and tells you what you'll get:
+  - **at least half done:** the reward for the minutes you did (FP, streak, garden growth);
+  - **under half:** no reward ("Mission failed"), but the minutes still count in your focus stats.
 - **Rewards:** you earn **Focus Points (FP)** for every block. Your selected garden tree grows, and your streak goes up.
 - **If Android closes the app mid-block,** don't worry. The block picks up where it was when you reopen the app.
 
@@ -43,25 +44,28 @@ The small pills under the top bar switch between the pages inside a tab.
 
 - **Attaché → Tasks:** add tasks, tick them off (+15 FP each), set an **Alarm** or add a **Calendar** event at the time you choose.
 - **Today's top 3** on the home screen shows your first three open tasks.
-- **Calendar:** every active day lights up a square. Your **focus streak** grows by one for each day you finish at least one block. Miss a day and it starts again.
+- **Calendar:** each day shows its focus minutes; darker green means more focus. Tap a day to see its blocks, minutes and FP. Your **focus streak** grows by one for each day you finish at least one block. Miss a day and it starts again.
+- **Focus stats** (Comms → Stats): today, this week, best day, daily average and all-time totals, with a Day / Week / Month / Year chart. The Day chart also draws your Instagram + YouTube minutes, so you can see focus against scrolling.
 
 ## 5. Pets, garden and rewards
 
 - **Pets & Garden:**
-  - **Pet & Squeeze** raises bond. **Feed** (10 FP) raises fullness.
+  - **Pet & Squeeze** raises bond.
+  - **Meals:** your pet eats three times a day: breakfast (8–11), lunch (1–4) and dinner (7–10), each at a surprise time inside its window. At meal time it gets hungry and you get a notification. **Feed** (10 FP, or a free Energy Ration) fills it up and adds bond. A meal that passes unfed costs a little bond. Between meals nothing drains.
   - Pets grow up as you focus.
   - Unlock new pets with FP, and name them from level 2.
 - **The 3×3 Garden:**
-  - Plant saplings and nurture them.
+  - Plant saplings and nurture them. They sway in the breeze as they grow.
   - When all nine trees are mature, **sell the harvest** for FP, herbs, a spray and ribbons.
 - **Shop:**
   - **Props** add bonuses, like more FP per block.
-  - **Energy Ration:** +25 pet fullness.
+  - **Energy Ration:** a free meal.
   - **Scout Beacon:** clears a breach.
   - Herbs, sprays and ribbons are here too.
 - **RE Vault:** limited rewards that refill every 30 levels, including the dark chocolates.
 - **Dark chocolates:** each one has an effect, from +FP up to the ultra-rare 100% that clears everything.
-- **Mystery Box:** one free box a day on the home screen.
+- **Daily crate:** one a day on the home screen. Tap **Open** and watch it unseal: the reward is a surprise, Common, Rare, Epic or (rarely) Legendary. When it's opened, the card counts down to the next one.
+- **Outbreak Ops:** once a week, on a surprise day, the app goes into ops mode (you get a notification that morning). All day, every block earns **1.5× FP and +1 Green Herb**, there's a **supply drop** crate with better odds and a Scout Beacon, and **3 blocks earn the event badge** (+150 FP).
 
 ## 6. Breaches
 
@@ -80,12 +84,14 @@ A **breach** happens if you break focus during a block or go over your daily app
 
 ## 8. Reminders and the Leon overlay
 
-- **Gentle reminders,** each at most once a day and only between 10:00 and 21:30:
-  - Mystery Box still sealed (from 5 pm);
-  - streak not done yet (from 7 pm);
-  - garden ready to sell.
+- **Gentle reminders:**
+  - meal times (once per meal);
+  - Outbreak Ops morning alert;
+  - Sunday evening: your week in focus;
+  - daily crate still sealed (from 5 pm), streak not done yet (from 7 pm), garden ready to sell: once a day each, 10:00–21:30.
 
   Turn them off in Settings → *Pet care & daily reminders*.
+- **Creator posters** also arrive as a notification, at most one a day. To turn just those off: phone Settings → Apps → u got this!!! → Notifications → *Creator posters*.
 - **Leon overlay** (Settings → Opt-In Floating Overlay) is a little floating helper. You can start or pause focus, pet or feed your pet, or jump into the app from anywhere. It uses the same rules as the app.
 
 ## 9. Permissions, and why

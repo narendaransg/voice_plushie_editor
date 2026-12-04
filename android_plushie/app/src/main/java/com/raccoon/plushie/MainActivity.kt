@@ -99,6 +99,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -117,6 +118,13 @@ import com.raccoon.plushie.alarm.TaskAlarmScheduler
 import com.raccoon.plushie.alarm.TimePickers
 import com.raccoon.plushie.data.SaveRoomBackup
 import com.raccoon.plushie.music.MusicDeck
+import com.raccoon.plushie.care.PetMeals
+import com.raccoon.plushie.crate.DailyCrate
+import com.raccoon.plushie.crate.Loot
+import com.raccoon.plushie.crate.Rarity
+import com.raccoon.plushie.event.OutbreakOps
+import com.raccoon.plushie.focus.Countdown
+import com.raccoon.plushie.focus.FocusLog
 import com.raccoon.plushie.reels.AppTime
 import com.raccoon.plushie.reels.ReelsCounter
 import com.raccoon.plushie.data.EasterEggClues
@@ -169,7 +177,7 @@ private enum class AppSection(val title: String) {
     RE_VAULT("RE Rewards"),
     MOTIVATION("Motivation"),
     LEVELS("30-Lv Loop"),
-    REELS_FRIENDS("App Time & Stats"),
+    REELS_FRIENDS("Focus & App Time Stats"),
     HISTORY("History"),
     SETTINGS("Settings & Perms")
 }
@@ -377,7 +385,8 @@ private fun TreeSpriteFrame(
     plot: ForestPlot,
     breach: Boolean,
     animTick: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    phaseOffset: Int = 0
 ) {
     val context = LocalContext.current
     val sp = plot.species
@@ -393,28 +402,33 @@ private fun TreeSpriteFrame(
     val prefix = sp.prefix
     val safeStage = plot.stage.coerceIn(1, 4)
 
-    // Youngest sapling is strictly mapped to _growth_01 and _anim_01/_anim_02
-    val candidates = remember(prefix, safeStage, breach, animTick) {
+    // Wind sway: stage 2 uses _anim_01/02, stage 3 _anim_03/04, stage 4 _anim_05/06 (a left/right pair,
+    // swapped every ~1.3 s); the seedling (stage 1) uses _growth_01. Each plot has its own timing.
+    val swapTick = animTick / 2 + phaseOffset
+    val candidates = remember(prefix, safeStage, breach, swapTick, animTick) {
         if (breach) {
             listOf(
                 "${prefix}_breach_${((animTick % 3) + 1).toString().padStart(2, '0')}",
                 "${prefix}_breach_01"
             )
         } else if (safeStage == 1) {
-            val sproutAnim = ((animTick % 2) + 1).toString().padStart(2, '0')
-            listOf(
-                "${prefix}_growth_01",
-                "${prefix}_anim_${sproutAnim}"
-            )
+            listOf("${prefix}_growth_01")
         } else {
-            val animNum = (((safeStage - 1) * 2).coerceAtMost(5) + (animTick % 2)).coerceIn(1, 6)
+            val animNum = (safeStage - 2) * 2 + 1 + (swapTick % 2)
             listOf(
-                "${prefix}_growth_${safeStage.toString().padStart(2, '0')}",
                 "${prefix}_anim_${animNum.toString().padStart(2, '0')}",
+                "${prefix}_growth_${safeStage.toString().padStart(2, '0')}",
                 "${prefix}_growth_01"
             )
         }
     }
+    val breeze = rememberInfiniteTransition(label = "breeze")
+    val sway by breeze.animateFloat(
+        initialValue = -1.6f,
+        targetValue = 1.6f,
+        animationSpec = infiniteRepeatable(tween(2200 + (phaseOffset % 9) * 160), RepeatMode.Reverse),
+        label = "sway"
+    )
     val resId = candidates.firstNotNullOfOrNull { name ->
         drawableIdOrZero(context, name).takeIf { it != 0 }
     } ?: 0
@@ -424,7 +438,10 @@ private fun TreeSpriteFrame(
             painter = painterResource(resId),
             contentDescription = null,
             contentScale = ContentScale.Fit,
-            modifier = modifier
+            modifier = modifier.graphicsLayer {
+                rotationZ = if (breach) 0f else sway * (if (safeStage == 1) 0.5f else 1f)
+                transformOrigin = TransformOrigin(0.5f, 1f)     // bend from the trunk base
+            }
         )
     } else {
         Box(
@@ -566,10 +583,14 @@ fun SaveRoomApp(
 
     var timerRunning by remember { mutableStateOf(false) }
     var remainingSeconds by remember { mutableIntStateOf(25 * 60) }
+    // Per-install seed for the meal times and the weekly event day
+    val installSalt = remember(context) { PetMeals.salt(context) }
+    // Ticks every 30 s for countdowns, meals and the event
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     // Length the current block started from, so the reward matches what she chose.
     var sessionMinutes by remember { mutableIntStateOf(25) }
     LaunchedEffect(state.focusMinutes) {
-        if (!timerRunning) {
+        if (!timerRunning && state.pausedRemainingSec == 0) {
             sessionMinutes = state.focusMinutes
             remainingSeconds = state.focusMinutes * 60
         }
@@ -610,6 +631,15 @@ fun SaveRoomApp(
         val updated = transform(state)
         state = updated
         PlushieStorage.save(context, updated)
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            val refreshed = PetMeals.refresh(state, nowMs, installSalt)
+            if (refreshed != state) updateState { PetMeals.refresh(it, nowMs, installSalt) }
+            delay(30_000L)
+        }
     }
 
     fun triggerInkRibbonLedger() {
@@ -740,11 +770,10 @@ fun SaveRoomApp(
                     breachAlertActive = false,
                     breachActive = false,
                     infectedUntilMs = 0L,
-                    axolotlHunger = (s.axolotlHunger + 20).coerceAtMost(100),
                     axolotlAffection = (s.axolotlAffection + 15).coerceAtMost(100)
                 )
             }
-            scope.launch { snackbarHostState.showSnackbar("First Aid Spray administered — care & feeding restored!") }
+            scope.launch { snackbarHostState.showSnackbar("First Aid Spray administered — quarantine lifted, +15 bond!") }
         } else if (!useSpray && state.greenHerbsCount > 0) {
             soundEffects.playHerbChime()
             TaskAlarmScheduler.cancelBreachNotification(context)
@@ -788,7 +817,6 @@ fun SaveRoomApp(
                     DarkChocTier.CHOC_100 -> 150
                     else -> 0
                 },
-                axolotlHunger = if (tier == DarkChocTier.CHOC_55) (s.axolotlHunger + 20).coerceAtMost(100) else s.axolotlHunger,
                 axolotlAffection = if (tier == DarkChocTier.CHOC_55) (s.axolotlAffection + 15).coerceAtMost(100) else s.axolotlAffection,
                 inkRibbonsCount = if (tier == DarkChocTier.CHOC_99) s.inkRibbonsCount + 1 else s.inkRibbonsCount,
                 firstAidSpraysCount = if (tier == DarkChocTier.CHOC_100) s.firstAidSpraysCount + 1 else s.firstAidSpraysCount,
@@ -935,12 +963,14 @@ fun SaveRoomApp(
             7 -> "CHOPPER GUNNER — 7 blocks today! +150 FP."
             else -> null
         }
+        val eventLive = countsForStreak && OutbreakOps.isLive(now, installSalt)
         val record = CompletedEventRecord(
             id = "ev-$now",
-            label = "Focus Block (${minutes}m)" + if (doubleXp) " • 2× XP" else "",
+            label = "Focus Block (${minutes}m)" + (if (doubleXp) " • 2× XP" else "") + if (eventLive) " • Outbreak Ops" else "",
             fpEarned = earned,
             timestampLabel = nowTimeLabel()
         )
+        var eventMsg: String? = null
         updateState { s ->
             val selIdx = s.selectedGardenIndex.coerceIn(0, 8)
             val nextGrid = s.gardenPlots9.mapIndexed { idx, p ->
@@ -951,7 +981,7 @@ fun SaveRoomApp(
             val chocs = if (streakCount == 5 && countsForStreak)
                 s.darkChocInventory.toMutableMap().apply { put("choc_70", (get("choc_70") ?: 0) + 1) }
             else s.darkChocInventory
-            ReelsCounter.recordFocusDay(s, todayDayOfMonth()).copy(
+            val base = ReelsCounter.recordFocusDay(s, todayDayOfMonth()).copy(
                 focusPoints = (s.focusPoints + earned + if (streakCount == 7 && countsForStreak) 150 else 0).coerceAtLeast(0),
                 greenHerbsCount = s.greenHerbsCount + if (streakCount == 5 && countsForStreak) 2 else 0,
                 darkChocInventory = chocs,
@@ -965,12 +995,19 @@ fun SaveRoomApp(
                 gardenPlots9 = nextGrid,
                 history = listOf(record) + s.history
             )
+            val logged = FocusLog.record(base, minutes, finishedBlock = countsForStreak, fp = earned)
+            if (eventLive) {
+                val result = OutbreakOps.onBlockFinished(logged, earned)
+                eventMsg = if (result.third) "OUTBREAK OPS BADGE EARNED! +${OutbreakOps.BADGE_FP} FP"
+                    else "Outbreak Ops: +${result.second} FP & +1 Green Herb"
+                result.first
+            } else logged
         }
         triggerInkRibbonLedger()
         if (streakMsg != null) soundEffects.playLevelUp()
         scope.launch {
             snackbarHostState.showSnackbar(
-                streakMsg ?: if (doubleXp) "DOUBLE XP! Session logged: +$earned FP" else "Session logged: +$earned FP"
+                streakMsg ?: eventMsg ?: if (doubleXp) "DOUBLE XP! Session logged: +$earned FP" else "Session logged: +$earned FP"
             )
         }
     }
@@ -997,6 +1034,65 @@ fun SaveRoomApp(
         }
     }
 
+    // Outbreak Ops supply drop: once per event day, better odds plus a Scout Beacon
+    fun openEventDrop(): Loot? {
+        val today = todayKey()
+        if (!OutbreakOps.isLive(System.currentTimeMillis(), installSalt) || state.eventDropDayKey == today) return null
+        val loot = DailyCrate.roll(luck = 1)
+        soundEffects.playRareChoc()
+        updateState { st ->
+            loot.apply(st).copy(
+                scoutBeacons = st.scoutBeacons + 1,
+                eventDropDayKey = today,
+                latestUnlockTip = "Supply drop (${loot.rarity.label}): ${loot.title} + Scout Beacon"
+            )
+        }
+        return loot
+    }
+
+    // End block early: at least half done earns the minutes done (FP, streak, garden); under half earns nothing
+    var endBlockConfirm by remember { mutableStateOf(false) }
+    fun endBlockEarly() {
+        val planned = sessionMinutes
+        val elapsedSec = (planned * 60 - remainingSeconds).coerceIn(0, planned * 60)
+        val doneMin = elapsedSec / 60
+        val halfDone = elapsedSec * 2 >= planned * 60
+        timerRunning = false
+        sessionMinutes = state.focusMinutes
+        remainingSeconds = state.focusMinutes * 60
+        syncContainmentLock(false)
+        updateState { it.copy(pausedRemainingSec = 0) }
+        if (halfDone && doneMin > 0) {
+            completeFocusSession(doneMin)
+        } else {
+            if (doneMin > 0) updateState { FocusLog.record(it, doneMin, finishedBlock = false, fp = 0) }
+            scope.launch { snackbarHostState.showSnackbar("Mission failed: under half the block. Your ${doneMin} min still count in your focus stats.") }
+        }
+    }
+    if (endBlockConfirm) {
+        val planned = sessionMinutes
+        val elapsedSec = (planned * 60 - remainingSeconds).coerceIn(0, planned * 60)
+        val pct = if (planned > 0) elapsedSec * 100 / (planned * 60) else 0
+        val doneMin = elapsedSec / 60
+        AlertDialog(
+            onDismissRequest = { endBlockConfirm = false },
+            title = { Text("End this block?") },
+            text = {
+                Text(
+                    "You've done $doneMin of $planned min ($pct%).\n\n" +
+                        if (pct >= 50) "You'll get the reward for $doneMin min: FP, streak and garden growth."
+                        else "That's under half, so there's no reward. Keep going to ${(planned + 1) / 2} min to earn it. The minutes still count in your focus stats."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { endBlockConfirm = false; endBlockEarly() }) { Text("End block") }
+            },
+            dismissButton = {
+                TextButton(onClick = { endBlockConfirm = false }) { Text("Keep going") }
+            }
+        )
+    }
+
     // If Android closed the app during a block, pick the block back up (or finish it if time ran out)
     LaunchedEffect(Unit) {
         if (state.isTimerRunning && state.targetEndTimeMs > 0L && !timerRunning) {
@@ -1011,6 +1107,10 @@ fun SaveRoomApp(
                 completeFocusSession(sessionMinutes)
                 sessionMinutes = state.focusMinutes
             }
+        } else if (!state.isTimerRunning && state.pausedRemainingSec > 0 && !timerRunning) {
+            // A paused block survives the app being closed
+            sessionMinutes = state.activeSessionMinutes
+            remainingSeconds = state.pausedRemainingSec.coerceAtMost(sessionMinutes * 60)
         }
     }
 
@@ -1210,65 +1310,22 @@ fun SaveRoomApp(
                             onClearUnlockTip = { updateState { it.copy(latestUnlockTip = "") } },
                             onOpenMysteryBox = {
                                 val today = todayKey()
-                                if (state.lastMysteryBoxDayKey == today) {
-                                    scope.launch { snackbarHostState.showSnackbar("Today's Mystery Box already opened — return tomorrow!") }
-                                } else {
-                                    val roll = Random.nextInt(100)
-                                    val rewardDesc: String
-                                    if (roll < 5) {
-                                        soundEffects.playRareChoc()
-                                        rewardDesc = "MYTHIC DROP: 100% Pure Noir Cacao + 100 FP!"
-                                        updateState { s ->
-                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_100", (get("choc_100") ?: 0) + 1) }
-                                            s.copy(
-                                                lastMysteryBoxDayKey = today,
-                                                lastMysteryBoxRewardText = rewardDesc,
-                                                focusPoints = s.focusPoints + 100,
-                                                darkChocInventory = nextC,
-                                                latestUnlockTip = "Mystery Box: $rewardDesc"
-                                            )
-                                        }
-                                    } else if (roll < 25) {
-                                        soundEffects.playMysteryBox()
-                                        rewardDesc = "85% Velvet Focus Chocolate + 1 Ink Ribbon!"
-                                        updateState { s ->
-                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_85", (get("choc_85") ?: 0) + 1) }
-                                            s.copy(
-                                                lastMysteryBoxDayKey = today,
-                                                lastMysteryBoxRewardText = rewardDesc,
-                                                inkRibbonsCount = s.inkRibbonsCount + 1,
-                                                darkChocInventory = nextC,
-                                                latestUnlockTip = "Mystery Box: $rewardDesc"
-                                            )
-                                        }
-                                    } else if (roll < 60) {
-                                        soundEffects.playMysteryBox()
-                                        rewardDesc = "+2 Green Herbs & 70% Bitter Save Chocolate!"
-                                        updateState { s ->
-                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_70", (get("choc_70") ?: 0) + 1) }
-                                            s.copy(
-                                                lastMysteryBoxDayKey = today,
-                                                lastMysteryBoxRewardText = rewardDesc,
-                                                greenHerbsCount = s.greenHerbsCount + 2,
-                                                darkChocInventory = nextC,
-                                                latestUnlockTip = "Mystery Box: $rewardDesc"
-                                            )
-                                        }
-                                    } else {
-                                        soundEffects.playMysteryBox()
-                                        rewardDesc = "+85 FP & 55% Cacao Reserve!"
-                                        updateState { s ->
-                                            val nextC = s.darkChocInventory.toMutableMap().apply { put("choc_55", (get("choc_55") ?: 0) + 1) }
-                                            s.copy(
-                                                lastMysteryBoxDayKey = today,
-                                                lastMysteryBoxRewardText = rewardDesc,
-                                                focusPoints = s.focusPoints + 85,
-                                                darkChocInventory = nextC,
-                                                latestUnlockTip = "Mystery Box: $rewardDesc"
-                                            )
-                                        }
+                                if (state.lastMysteryBoxDayKey == today) null else {
+                                    val loot = DailyCrate.roll()
+                                    when (loot.rarity) {
+                                        Rarity.LEGENDARY -> soundEffects.playLevelUp()
+                                        Rarity.EPIC -> soundEffects.playRareChoc()
+                                        else -> soundEffects.playMysteryBox()
                                     }
-                                    scope.launch { snackbarHostState.showSnackbar("Mystery Box: $rewardDesc") }
+                                    updateState { st ->
+                                        loot.apply(st).copy(
+                                            lastMysteryBoxDayKey = today,
+                                            lastMysteryBoxRewardText = loot.title,
+                                            lastMysteryBoxRarity = loot.rarity.name,
+                                            latestUnlockTip = "Crate (${loot.rarity.label}): ${loot.title}"
+                                        )
+                                    }
+                                    loot
                                 }
                             },
                             onToggleTimer = {
@@ -1276,23 +1333,11 @@ fun SaveRoomApp(
                                 val nextRunning = !timerRunning
                                 timerRunning = nextRunning
                                 syncContainmentLock(nextRunning)
+                                // Pausing mid-block saves the time left, so it survives the app closing
+                                val left = if (!nextRunning && remainingSeconds < sessionMinutes * 60) remainingSeconds else 0
+                                updateState { it.copy(pausedRemainingSec = left) }
                             },
-                            onCompleteNow = {
-                                timerRunning = false
-                                val done = sessionMinutes
-                                val elapsedSec = (done * 60 - remainingSeconds).coerceAtLeast(0)
-                                sessionMinutes = state.focusMinutes
-                                remainingSeconds = state.focusMinutes * 60
-                                syncContainmentLock(false)
-                                if (elapsedSec < done * 60 / 4) {
-                                    // Ended in the first quarter: only the minutes actually done count, no killstreak
-                                    val doneMin = elapsedSec / 60
-                                    if (doneMin > 0) completeFocusSession(doneMin, countsForStreak = false)
-                                    scope.launch { snackbarHostState.showSnackbar("Mission failed. We'll get 'em next time.") }
-                                } else {
-                                    completeFocusSession(done)
-                                }
-                            },
+                            onCompleteNow = { endBlockConfirm = true },
                             onCureBreach = { useSpray -> cureBreachWithSupply(useSpray) },
                             onOpenSanctuary = {
                                 soundEffects.playUiTap()
@@ -1386,7 +1431,11 @@ fun SaveRoomApp(
                             },
                             onSetFocusMinutes = { m ->
                                 if (!timerRunning) updateState { it.copy(focusMinutes = m.coerceIn(5, 180)) }
-                            }
+                            },
+                            pausedMidBlock = !timerRunning && remainingSeconds < sessionMinutes * 60,
+                            installSalt = installSalt,
+                            nowMs = nowMs,
+                            onOpenEventDrop = { openEventDrop() }
                         )
 
                         AppSection.SANCTUARY -> SanctuaryScreen(
@@ -1434,13 +1483,25 @@ fun SaveRoomApp(
                                 if (state.breachAlertActive || state.breachActive) {
                                     soundEffects.playBreachAlarm()
                                     scope.launch { snackbarHostState.showSnackbar("Quarantine active — cure breach before feeding.") }
-                                } else if (state.focusPoints >= 10) {
-                                    soundEffects.playHerbChime()
-                                    updateState { s ->
-                                        s.copy(
-                                            focusPoints = (s.focusPoints - 10).coerceAtLeast(0),
-                                            axolotlHunger = (s.axolotlHunger + 15).coerceIn(0, 100)
-                                        )
+                                } else {
+                                    val now = System.currentTimeMillis()
+                                    val st = PetMeals.status(state, now, installSalt)
+                                    val due = st.dueIndex
+                                    if (due == null) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Not hungry yet. ${PetMeals.NAMES[st.nextIndex]} in ${Countdown.label(st.nextAtMs - now)}."
+                                            )
+                                        }
+                                    } else if (state.focusPoints < 10) {
+                                        scope.launch { snackbarHostState.showSnackbar("A meal costs 10 FP. Finish a focus block to earn some.") }
+                                    } else {
+                                        soundEffects.playHerbChime()
+                                        updateState { s ->
+                                            val fed = PetMeals.feed(s, now, installSalt) ?: s
+                                            fed.copy(focusPoints = (fed.focusPoints - 10).coerceAtLeast(0))
+                                        }
+                                        scope.launch { snackbarHostState.showSnackbar("${PetMeals.NAMES[due]} served! Full, happy, +${PetMeals.FED_BOND} bond.") }
                                     }
                                 }
                             },
@@ -1995,50 +2056,6 @@ private fun EntryGateScreen(
 }
 
 @Composable
-private fun StreakCalendarCard(state: PlushieState) {
-    val today = todayDayOfMonth()
-    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(if (state.focusStreakDays > 0) "Focus streak • ${state.focusStreakDays} day${if (state.focusStreakDays == 1) "" else "s"}" else "Focus streak • start today", color = Color(0xFFE5B54B), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
-                Text("Day $today", color = Color(0xFF39D98A), fontSize = 12.sp, maxLines = 1, softWrap = false)
-            }
-            val daysInMonth = Calendar.getInstance().getActualMaximum(Calendar.DAY_OF_MONTH)
-            for (week in 0 until (daysInMonth + 6) / 7) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
-                    for (d in 1..7) {
-                        val dayNum = week * 7 + d
-                        if (dayNum > daysInMonth) {
-                            Spacer(Modifier.weight(1f))
-                            continue
-                        }
-                        val checked = dayNum in state.activeCalendarDays
-                        val isToday = dayNum == today
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(26.dp)
-                                .background(if (checked) Color(0xFF1F4030) else Color(0xFF0E1613), RoundedCornerShape(6.dp))
-                                .border(1.dp, if (isToday) Color(0xFFE5B54B) else Color(0xFF22332B), RoundedCornerShape(6.dp)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "$dayNum",
-                                color = if (checked) Color(0xFF39D98A) else Color(0xFF7D9389),
-                                fontSize = 10.sp,
-                                fontWeight = if (checked || isToday) FontWeight.Bold else FontWeight.Normal,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun CalmFocusCard(
     state: PlushieState,
     timeText: String,
@@ -2143,7 +2160,7 @@ private fun MinimalHomeScreen(
     onNewTaskChange: (String) -> Unit,
     onDismissGuide: () -> Unit,
     onClearUnlockTip: () -> Unit,
-    onOpenMysteryBox: () -> Unit,
+    onOpenMysteryBox: () -> Loot?,
     onToggleTimer: () -> Unit,
     onCompleteNow: () -> Unit,
     onCureBreach: (Boolean) -> Unit,
@@ -2156,6 +2173,10 @@ private fun MinimalHomeScreen(
     mode: HomeMode = HomeMode.HOME,
     onOpenTasks: () -> Unit = {},
     onSetFocusMinutes: (Int) -> Unit = {},
+    pausedMidBlock: Boolean = false,
+    installSalt: Long = 1L,
+    nowMs: Long = 0L,
+    onOpenEventDrop: () -> Loot? = { null },
     onUseBeacon: () -> Unit = {},
     appUpdate: AppUpdate? = null,
     showPetCard: Boolean = false
@@ -2326,7 +2347,10 @@ private fun MinimalHomeScreen(
                         maxLines = 1,
                         softWrap = false
                     )
-                    if (!timerRunning) {
+                    if (pausedMidBlock) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("PAUSED · your progress is saved", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), maxLines = 1, softWrap = false)
+                    } else if (!timerRunning) {
                         Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { onSetFocusMinutes(state.focusMinutes - 5) }, enabled = state.focusMinutes > 5) { Text("−5") }
@@ -2346,10 +2370,12 @@ private fun MinimalHomeScreen(
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onToggleTimer) {
-                            Text(if (timerRunning) "Pause" else "Start Focus", maxLines = 1, softWrap = false)
+                            Text(if (timerRunning) "Pause" else if (pausedMidBlock) "Resume" else "Start Focus", maxLines = 1, softWrap = false)
                         }
-                        OutlinedButton(onClick = onCompleteNow) {
-                            Text("Finish Block", maxLines = 1, softWrap = false)
+                        if (pausedMidBlock) {
+                            OutlinedButton(onClick = onCompleteNow) {
+                                Text("End block", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -2377,31 +2403,18 @@ private fun MinimalHomeScreen(
             }
         }
         if (home) item {
-            val boxRes = drawableIdOrZero(LocalContext.current, "prop_mystery_box")
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF131C18))) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (boxRes != 0) {
-                        Image(painter = painterResource(boxRes), contentDescription = "Mystery Box", contentScale = ContentScale.Fit, modifier = Modifier.size(44.dp))
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Daily Save Room Mystery Box", fontWeight = FontWeight.Bold, color = Color(0xFFE5B54B), fontSize = 13.sp, maxLines = 1, softWrap = false)
-                        Text(
-                            text = if (boxReady) "Ready to unseal today's reward!" else state.lastMysteryBoxRewardText.ifBlank { "Claimed today" },
-                            color = Color(0xFFB5C7BE),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    Button(onClick = onOpenMysteryBox, enabled = boxReady) {
-                        Text(if (boxReady) "Open" else "Opened", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
+            OutbreakOpsCard(state = state, salt = installSalt, nowMs = nowMs, onOpenDrop = onOpenEventDrop)
+        }
+        if (home) item {
+            AnimatedCrateCard(
+                title = "Daily Save Room crate",
+                readyLine = "Ready to unseal. What's inside is a surprise.",
+                waitLine = crateWaitLine(state.lastMysteryBoxRewardText, nowMs),
+                ready = boxReady,
+                frames = DAILY_CRATE,
+                accent = Color(0xFFE5B54B),
+                onOpen = onOpenMysteryBox
+            )
         }
 
         if (mode == HomeMode.CHALLENGES) item {
@@ -2416,7 +2429,7 @@ private fun MinimalHomeScreen(
         }
 
         if (mode == HomeMode.CALENDAR) item {
-            StreakCalendarCard(state = state)
+            FocusCalendarCard(state = state)
         }
 
         if (showPetCard) item {
@@ -2580,6 +2593,18 @@ private fun SanctuaryScreen(
     val isBreach = state.breachAlertActive || state.breachActive
     val equippedProps = LevelPropCatalog.props.filter { it.id in state.attachedPropIds }
 
+    // Meals: three a day, see PetMeals
+    val ctxForMeals = LocalContext.current
+    val mealSalt = remember(ctxForMeals) { PetMeals.salt(ctxForMeals) }
+    var mealNow by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            mealNow = System.currentTimeMillis()
+        }
+    }
+    val mealStatus = PetMeals.status(state, mealNow, mealSalt)
+
     val motionTransition = rememberInfiniteTransition(label = "pet_life")
     val phase by motionTransition.animateFloat(
         initialValue = 0f,
@@ -2733,20 +2758,36 @@ private fun SanctuaryScreen(
                             Button(onClick = onPetAndSqueeze, enabled = !isBreach, modifier = Modifier.weight(1f)) {
                                 Text("Pet & Squeeze", maxLines = 1, softWrap = false)
                             }
-                            OutlinedButton(onClick = onFeedPet, enabled = !isBreach && state.focusPoints >= 10, modifier = Modifier.weight(1f)) {
-                                Text("Feed (10 FP)", maxLines = 1, softWrap = false)
+                            OutlinedButton(onClick = onFeedPet, enabled = !isBreach, modifier = Modifier.weight(1f)) {
+                                Text(if (mealStatus.dueIndex != null) "Feed ${PetMeals.NAMES[mealStatus.dueIndex]} (10 FP)" else "Feed", maxLines = 1, softWrap = false)
                             }
                         }
+                        Text(
+                            text = if (mealStatus.dueIndex != null) "${PetMeals.NAMES[mealStatus.dueIndex]} time! Your pet is hungry."
+                            else "Next meal: ${PetMeals.NAMES[mealStatus.nextIndex]} in ${Countdown.label(mealStatus.nextAtMs - mealNow)} · fed ${Integer.bitCount(state.petMealsFed)}/3 today",
+                            color = if (mealStatus.dueIndex != null) Color(0xFFE5B54B) else Color(0xFF9BB5A8),
+                            fontSize = 11.sp
+                        )
                         if (state.energyRations > 0) {
                             val rationRes = drawableIdOrZero(LocalContext.current, "item_energy_ration")
                             OutlinedButton(
                                 onClick = {
-                                    soundEffects.playHerbChime()
-                                    updateState { s ->
-                                        s.copy(
-                                            energyRations = (s.energyRations - 1).coerceAtLeast(0),
-                                            axolotlHunger = (s.axolotlHunger + 25).coerceIn(0, 100)
-                                        )
+                                    val now = System.currentTimeMillis()
+                                    val salt = PetMeals.salt(ctxForMeals)
+                                    val fed = PetMeals.feed(state, now, salt)
+                                    if (fed == null) {
+                                        val st = PetMeals.status(state, now, salt)
+                                        android.widget.Toast.makeText(
+                                            ctxForMeals,
+                                            "Not hungry yet. ${PetMeals.NAMES[st.nextIndex]} in ${Countdown.label(st.nextAtMs - now)}.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
+                                        soundEffects.playHerbChime()
+                                        updateState { s ->
+                                            val f = PetMeals.feed(s, now, salt) ?: s
+                                            f.copy(energyRations = (f.energyRations - 1).coerceAtLeast(0))
+                                        }
                                     }
                                 },
                                 enabled = !isBreach,
@@ -2756,7 +2797,7 @@ private fun SanctuaryScreen(
                                     Image(painter = painterResource(rationRes), contentDescription = null, modifier = Modifier.size(20.dp))
                                     Spacer(Modifier.size(6.dp))
                                 }
-                                Text("Energy Ration ×${state.energyRations} (+25 fullness)", maxLines = 1, softWrap = false)
+                                Text("Energy Ration ×${state.energyRations} (a free meal)", maxLines = 1, softWrap = false)
                             }
                         }
                         if (state.canNamePets) {
@@ -2895,6 +2936,15 @@ private fun SanctuaryScreen(
                                             .padding(8.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
+                                        if (slot.species != null) {
+                                            TreeSpriteFrame(
+                                                plot = slot,
+                                                breach = isBreach,
+                                                animTick = animTick,
+                                                modifier = Modifier.size(56.dp),
+                                                phaseOffset = idx
+                                            )
+                                        }
                                         Text(
                                             text = "#${idx + 1} ${slot.species?.displayName?.take(5) ?: "Empty"}",
                                             color = Color(0xFFEAF3EE),
@@ -3524,6 +3574,7 @@ private fun ReelsAnalyticsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item { FocusStatsCard(state) }
         if (!usageGranted) item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF241F12))) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

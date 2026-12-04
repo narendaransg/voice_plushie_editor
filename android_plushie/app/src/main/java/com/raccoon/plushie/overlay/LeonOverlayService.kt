@@ -1,5 +1,8 @@
 package com.raccoon.plushie.overlay
 
+import com.raccoon.plushie.care.PetMeals
+import com.raccoon.plushie.focus.Countdown
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -313,14 +316,20 @@ class LeonOverlayService : Service() {
             minWidth = 0
             setPadding(12, 6, 12, 6)
             setOnClickListener {
-                // Same rules as Feed in the app: 10 FP for +15 fullness, not during a breach
+                // Same rules as Feed in the app: serves the meal that's due, 10 FP, not during a breach
                 val prefs = PlushiePrefs(this@LeonOverlayService)
                 val cur = prefs.loadInitial()
+                val now = System.currentTimeMillis()
+                val salt = PetMeals.salt(this@LeonOverlayService)
+                val fed = PetMeals.feed(cur, now, salt)
                 if (cur.breachAlertActive || cur.breachActive) {
                     speechTextView?.text = "Quarantine! Cure the breach before feeding."
+                } else if (fed == null) {
+                    val st = PetMeals.status(cur, now, salt)
+                    speechTextView?.text = "Not hungry yet. ${PetMeals.NAMES[st.nextIndex]} in ${Countdown.label(st.nextAtMs - now)}."
                 } else if (cur.focusPoints >= 10) {
-                    val nextHunger = (cur.axolotlHunger + 15).coerceAtMost(100)
-                    prefs.save(cur.copy(focusPoints = cur.focusPoints - 10, axolotlHunger = nextHunger))
+                    val nextHunger = fed.axolotlHunger
+                    prefs.save(fed.copy(focusPoints = fed.focusPoints - 10))
                     careBoostUntilMs = System.currentTimeMillis() + 4500L
                     startService(Intent(this@LeonOverlayService, AxolotlCareService::class.java).apply {
                         action = AxolotlCareService.ACTION_REFRESH_NOW

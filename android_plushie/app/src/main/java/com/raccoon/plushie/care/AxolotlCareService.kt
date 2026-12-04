@@ -40,17 +40,13 @@ class AxolotlCareService : Service() {
                 return
             }
 
-            val nextHunger = (cur.axolotlHunger - 2).coerceAtLeast(0)
-            val nextBond = (cur.axolotlAffection - 1).coerceAtLeast(0)
-            val updated = cur.copy(
-                axolotlHunger = nextHunger,
-                axolotlAffection = nextBond
-            )
-            prefs.save(updated)
-            postLiveNotification(nextHunger, nextBond, updated.focusStreakDays)
+            // Meals decide fullness (three a day, no draining in between), see PetMeals
+            val updated = PetMeals.refresh(cur, System.currentTimeMillis(), PetMeals.salt(this@AxolotlCareService))
+            if (updated != cur) prefs.save(updated)
+            postLiveNotification(updated.axolotlHunger, updated.axolotlAffection, updated.focusStreakDays)
             SaveRoomReminders.check(this@AxolotlCareService, updated)
             sendBroadcast(Intent(ACTION_CARE_UPDATED).setPackage(packageName))
-            handler.postDelayed(this, 45_000L)
+            handler.postDelayed(this, 60_000L)
         }
     }
 
@@ -101,7 +97,7 @@ class AxolotlCareService : Service() {
         val pi = DeepLinks.pending(this, 7710, "SANCTUARY", "pet")
 
         val statusMood = when {
-            hunger <= 30 -> "Hungry! Needs Herb snack"
+            hunger <= 35 -> "Hungry! Meal time"
             bond <= 35 -> "Lonely! Tap to pet"
             else -> "Happy & swimming"
         }

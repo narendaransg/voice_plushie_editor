@@ -17,6 +17,14 @@ android_plushie/
     data/PlushieState.kt     The whole app state (one data class) + JSON load/save (PlushieStorage).
     data/SaveRoomBackup.kt   Backup/restore to a user-picked file.
     data/EasterEggClues.kt   Riddles for the hidden features.
+    focus/FocusLog.kt        Focus minutes / blocks / FP per day (maps in state); charts and totals derive from them.
+    focus/Countdown.kt       "5h 12m" labels, time to midnight.
+    care/PetMeals.kt         Three meals a day (random minute in fixed windows, seeded by date + install); fullness from the clock.
+    crate/DailyCrate.kt      Loot table and rarity odds (60/28/10/2; event drop 30/45/20/5).
+    event/OutbreakOps.kt     Weekly surprise event day (seeded by week + install), 1.5× FP, badge at 3 blocks.
+    poster/PosterNotifier.kt Creator posters as notifications (every 3 h check, 1/day, own channel).
+    CrateAndEventCards.kt    Animated crate card, reward reveal, Outbreak Ops banner + supply drop.
+    FocusStatsCards.kt       Focus stats card + chart, calendar with minutes and day details.
     reels/AppTime.kt         Daily app-time limit: minutes per app from UsageEvents (usage access), refresh + breach.
     reels/ReelsCounter.kt    Daily rollover (charts, calendar month, streak) + recordFocusDay.
     service/ContainmentService.kt Focus shield, app-time pill, pause card (overlays). Runs in "watch mode" outside blocks.

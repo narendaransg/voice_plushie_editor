@@ -7,13 +7,14 @@ Usage (from android_plushie):
 
 Add "cutout" after a mapping line to remove a flat background colour (for generators that can't do
 transparency), e.g.  Weathered Olive Supply Chest.png -> crate_idle_01 cutout
+Add "checker" instead when the generator painted a fake grey checkerboard as the "transparent" background.
 
 Mapping file: one line per image, "<file name in the folder> -> <drawable name>". Blank lines and
 lines starting with # are ignored. Example:
   Weathered Olive Supply Chest.png -> crate_idle_01
   Golden Radiant Burst Overlay.png -> reward_glow_legendary
 
-Checks: the drawable name is legal for Android (a-z, 0-9, _; starts with a letter), the source exists
+Sizes: *_tile textures 512 px. Checks: the drawable name is legal for Android (a-z, 0-9, _; starts with a letter), the source exists
 and opens, sprites have a transparent background (bg_* and *_tile may be opaque), and no two lines
 write the same name. Sizes: bg_* keep the long side <= 1280 px, everything else the short side <= 512 px.
 ic_stat_* (notification icons) become pure white on transparent, 96 px.
@@ -32,6 +33,8 @@ NAME_OK = re.compile(r"^[a-z][a-z0-9_]*$")
 def target_size(name, w, h):
     if name.startswith("ic_stat_"):
         s = 96 / max(w, h)
+    elif name.endswith("_tile"):                 # repeating textures: 512 is plenty
+        s = min(1.0, 512 / max(w, h))
     elif name.startswith("bg_"):
         s = min(1.0, 1280 / max(w, h))
     else:
@@ -66,6 +69,39 @@ def cutout(im, tol=40):
     return out
 
 
+def cutout_checker(im):
+    """Remove a fake transparency checkerboard painted into the image: grey, colourless, light pixels
+    connected to the edge go transparent. Coloured pixels (the object, glows) are kept."""
+    from collections import deque
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    px = rgb.load()
+    def greyish(x, y):
+        r, g, b = px[x, y]
+        return max(r, g, b) - min(r, g, b) < 20 and max(r, g, b) > 105
+    seen = bytearray(w * h)
+    q = deque((x, y) for x in range(w) for y in (0, h - 1)) 
+    q.extend((x, y) for y in range(h) for x in (0, w - 1))
+    mask = Image.new("L", (w, h), 255)
+    m = mask.load()
+    while q:
+        x, y = q.popleft()
+        i = y * w + x
+        if seen[i] or not greyish(x, y):
+            continue
+        seen[i] = 1
+        m[x, y] = 0
+        if x > 0: q.append((x - 1, y))
+        if x < w - 1: q.append((x + 1, y))
+        if y > 0: q.append((x, y - 1))
+        if y < h - 1: q.append((x, y + 1))
+    from PIL import ImageFilter
+    mask = mask.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1))   # trim the grey fringe
+    out = im.convert("RGBA")
+    out.putalpha(Image.composite(out.getchannel("A"), Image.new("L", (w, h), 0), mask))
+    return out
+
+
 def white_silhouette(im):
     """Notification icon: keep the shape, make it pure white. Dark-on-light sources are inverted first."""
     im = im.convert("RGBA")
@@ -94,8 +130,8 @@ def main():
         if "->" not in line:
             print(f"line {n}: missing '->'"); problems += 1; continue
         file, name = (x.strip() for x in line.split("->", 1))
-        cut = name.endswith(" cutout")
-        name = name.removesuffix(" cutout").strip()
+        cut = "cutout" if name.endswith(" cutout") else "checker" if name.endswith(" checker") else ""
+        name = name.removesuffix(" cutout").removesuffix(" checker").strip()
         if not NAME_OK.match(name):
             print(f"line {n}: '{name}' isn't a legal drawable name (a-z, 0-9, _)"); problems += 1; continue
         if name in seen:
@@ -110,14 +146,16 @@ def main():
             im = Image.open(path); im.load()
         except Exception as e:  # noqa: BLE001
             print(f"line {n}: can't open {path.name}: {e}"); problems += 1; continue
-        if cut:
+        if cut == "cutout":
             im = cutout(im)
+        elif cut == "checker":
+            im = cutout_checker(im)
         w, h = im.size
         tw, th = target_size(name, w, h)
         clear = transparent_share(im.convert("RGBA") if im.mode in ("P", "LA", "RGB") else im)
         note = ""
         if not (name.startswith("bg_") or name.endswith("_tile") or name.startswith("ic_stat_")) and clear < 0.05:
-            note = "  ! no transparent background (add 'cutout' to this line)"; problems += 1
+            note = "  ! no transparent background (add 'cutout' or 'checker' to this line)"; problems += 1
         exists = " (replaces existing)" if any(DRAWABLE.glob(name + ".*")) else ""
         print(f"{path.name:45.45} -> {name}.webp  {w}x{h} -> {tw}x{th}  clear {clear:.0%}{exists}{note}")
         if apply and not note:

@@ -192,6 +192,32 @@ object RemotePosterRepository {
         }
     }
 
+    /** Creator posters from the online feed only (no built-in spotlights), active and not dismissed. */
+    suspend fun fetchFeedPosters(context: Context, appVersionCode: Int): List<SaveRoomPoster> = withContext(Dispatchers.IO) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val dismissed = prefs.getStringSet(KEY_DISMISSED_IDS, emptySet()).orEmpty()
+        val urlStr = getConfiguredUrl(context).trim()
+        if (!urlStr.startsWith("https://", ignoreCase = true)) return@withContext emptyList()
+        val now = System.currentTimeMillis()
+        val parsed = try {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4500
+                readTimeout = 4500
+                setRequestProperty("Accept", "application/json")
+            }
+            val list = if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                if (body.length <= 32_768) parseVerifiedFeedJson(body, getAdminId(context), getSigningKey(context)) else emptyList()
+            } else emptyList()
+            conn.disconnect()
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+        parsed.filter { p -> p.posterId !in dismissed && appVersionCode >= p.minVersionCode && now <= p.expiresAtEpochMs }
+    }
+
     fun loadFeedback(context: Context): List<FeedbackEntry> {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_FEEDBACK_JSON, null) ?: return emptyList()
