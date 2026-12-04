@@ -3,7 +3,7 @@
 description: How to run the Save Room Android app (com.raccoon.plushie): posters, releases and updates, first install on her phone, the signing key, troubleshooting. The full runbook is OPERATOR_MANUAL.md in ~/voice_plushie_editor/android_plushie/docs.
 
 ## Quick commands
-- **Debug build to my phone:** `cd ~/voice_plushie_editor/android_plushie && ./gradlew clean && plushie build`. Attach USB first: `usbipd attach --wsl --busid 2-5` in admin PowerShell.
+- **Try changes on my phone:** `cd ~/voice_plushie_editor/android_plushie && tools/try_on_phone.sh` (or `tools/try_on_phone.sh file` to test the Play Protect path). Attach USB first: `usbipd attach --wsl --busid 2-5` in admin PowerShell.
 - **Send a poster:**
   ```bash
   python3 tools/make_poster.py add "Title" "Message" --cta SECTION "Button" --days 7
@@ -14,8 +14,8 @@ description: How to run the Save Room Android app (com.raccoon.plushie): posters
   1. push the code and tag;
   2. create a GitHub Release in save-room-feed with `SaveRoom.apk` attached;
   3. push `version.json`.
-- **Install an update on her phone:** USB attach, then `tools/update_phone.sh`. Browser installs are blocked by Play Protect.
-- **First install on her phone:** `adb install ~/voice_plushie_editor/release/SaveRoom-1.0.apk`, over USB with USB debugging on.
+- **Updates on her phone:** nothing to do. From 1.2 the app's update card has a Download button.
+- **First install:** send her the link https://github.com/narendaransg/save-room-feed/releases/latest/download/SaveRoom.apk (guide: `tools/phone-install/HOW_TO_INSTALL_ON_PHONE.txt`). USB (`tools/update_phone.sh`) is only a backup.
 
 ## Rules
 - **Same key and same applicationId**, always. The key is at `~/.android-keys/saveroom.jks`, backed up on E:, with the password in Google Password Manager. Never in git and never in chat.
@@ -28,6 +28,7 @@ description: How to run the Save Room Android app (com.raccoon.plushie): posters
 |---|---|
 | Huge APK | Run `./gradlew clean` |
 | Build error mentioning Zone.Identifier | Delete those files |
-| Counter stopped | Toggle the accessibility service off and on, and allow background running |
+| Pause card doesn't appear | Usage access and Display over other apps on; allow background running (OPPO etc.) |
+| Play Protect blocks the install | Something declared a blocked permission (accessibility, notification listener, SMS). Remove it. |
 | No update card | Raise `version_code` in `version.json` |
 | "App not installed" | Wrong key, or a debug build |

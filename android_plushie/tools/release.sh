@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Build a signed Save Room release.  Usage:  tools/release.sh 1.0 "What's new, one line"
+# Build a signed Save Room release.  Usage:  tools/release.sh 1.2 "What's new, one line"
+# From 1.2 the app has no accessibility service or notification listener, so phones install and
+# update it from the browser (the update card's Download button). USB stays as a backup route.
 # Network: none (only the local Gradle build). Deletes nothing outside app/build.
 # It edits app/build.gradle.kts (version), commits that one change and tags it locally.
 # It updates version.json in ~/save-room-feed locally but NEVER pushes or publishes:
@@ -51,15 +53,16 @@ cp "$APK" "$OUT"
 cp "$APK" ../release/SaveRoom.apk            # the name the update link expects
 ls -lh "$OUT"
 
-# USB install kit for anyone with a Windows PC: zip of SaveRoom.apk + install.bat + instructions
+# Backup USB install kit for a Windows PC (if a phone install ever fails): APK + install.bat + both guides
 KIT="../release/u-got-this-usb-kit-$VER.zip"
-python3 - "$KIT" "$APK" tools/usb-kit/install.bat tools/usb-kit/HOW_TO_INSTALL.txt <<'PY'
+python3 - "$KIT" "$APK" tools/usb-kit/install.bat tools/usb-kit/HOW_TO_INSTALL.txt tools/phone-install/HOW_TO_INSTALL_ON_PHONE.txt <<'PY'
 import sys, zipfile
-kit, apk, bat, txt = sys.argv[1:]
+kit, apk, bat, txt, phone = sys.argv[1:]
 with zipfile.ZipFile(kit, "w", zipfile.ZIP_DEFLATED) as z:
     z.write(apk, "u-got-this/SaveRoom.apk")
     z.write(bat, "u-got-this/install.bat")
     z.write(txt, "u-got-this/HOW_TO_INSTALL.txt")
+    z.write(phone, "u-got-this/HOW_TO_INSTALL_ON_PHONE.txt")
 PY
 ls -lh "$KIT"
 
@@ -93,9 +96,9 @@ Done. Nothing has been published yet. To ship v$VER:
       -> Publish release
  3. ONLY after step 2 shows "Latest" on the releases page, tell phones about it:
                            cd $FEED_DIR && git add version.json && git commit -m "Release $VER" && git push
-    (her app then shows an "update is ready" reminder)
- 4. Install on a phone over USB (Play Protect blocks browser installs of this app):
-      from this laptop:    tools/update_phone.sh $VER
-      on a Windows PC:     send $(realpath "$KIT")
-                           (unzip, add platform-tools, double-click install.bat)
+    (phones on 1.2+ show "Update is ready" with a Download button: that's all she does)
+ 4. Phones still on 1.1 or older: their card has no Download button. Open the link below in Chrome
+    on that phone once, or over USB:   tools/update_phone.sh $VER
+ 5. New install on any phone: send the link (or tools/phone-install/HOW_TO_INSTALL_ON_PHONE.txt):
+      https://github.com/narendaransg/save-room-feed/releases/latest/download/SaveRoom.apk
 NEXTSTEPS

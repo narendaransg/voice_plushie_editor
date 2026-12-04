@@ -6,7 +6,7 @@ The step-by-step version, with first-time setup, is in `docs/OPERATOR_MANUAL.md`
 1. You build a signed APK and attach it to a GitHub Release in the public `save-room-feed` repo.
 2. You bump `version.json`.
 3. Next time she opens the app, an **Update is ready** card appears on home.
-4. You install it over USB with `tools/update_phone.sh`, and her progress stays. Play Protect blocks browser installs of this app, because it uses accessibility and notification access.
+4. She taps **Download** on that card, then **Update**. Her progress stays. (Since 1.2 the app has none of the permissions Play Protect blocks, so browser installs work. USB with `tools/update_phone.sh` is a backup.)
 
 **Every update must be signed with the same key as the version already on her phone.** Android refuses the update otherwise, and she'd have to uninstall, losing local data unless she restores a backup. Keep the signing key safe and backed up.
 
@@ -38,11 +38,12 @@ tools/release.sh 1.1 "Friction card, music deck and a calmer home screen."
 
 It doesn't publish anything itself.
 
-**Test before telling her:** install the previous version on your phone, push `version.json`, open the app (the card should appear), then run `tools/update_phone.sh` and check your progress stayed.
+**Test before releasing:** `tools/try_on_phone.sh` installs the current code on your phone without releasing. `tools/try_on_phone.sh file` puts it in the phone's Download folder so you install it from Files exactly like a browser download, and see what Play Protect says.
+
+**Test before telling her:** with the previous version on your phone, push `version.json`, open the app (the card should appear), tap **Download**, install, and check your progress stayed.
 
 ## First install on her phone
-Use adb over USB the first time. It avoids Android 13's "Restricted setting" for the reel counter:
-```bash
-adb install release/SaveRoom-1.0.apk
-```
-Later updates go the same way: `tools/update_phone.sh`.
+Send her the link, or the guide `tools/phone-install/HOW_TO_INSTALL_ON_PHONE.txt`:
+`https://github.com/narendaransg/save-room-feed/releases/latest/download/SaveRoom.apk`
+
+Backup route (no internet on the phone, or Play Protect misbehaves): USB with `tools/update_phone.sh`, or the USB kit zip on a Windows PC.

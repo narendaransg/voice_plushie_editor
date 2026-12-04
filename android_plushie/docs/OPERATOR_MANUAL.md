@@ -88,11 +88,14 @@ tools/release.sh 1.0 "First release. Welcome to the Save Room."
 
 ## Part B: giving it to her (first install)
 
-**Two ways, both over USB:**
+**The easy way (phone only):** send her the link, or `tools/phone-install/HOW_TO_INSTALL_ON_PHONE.txt` (also in the gift zip):
+`https://github.com/narendaransg/save-room-feed/releases/latest/download/SaveRoom.apk`
+She opens it in Chrome, installs, done. Then do step 5 below with her.
+
+**Backup: over USB** (no internet on the phone, or Play Protect misbehaves):
 - **With your laptop:** steps 1–5 below.
 - **On any Windows PC, without you there:** send her the kit zip that `release.sh` makes (`release/u-got-this-usb-kit-<version>.zip`). Inside, `HOW_TO_INSTALL.txt` walks anyone through it: download Google's platform-tools once, turn on USB debugging, double-click `install.bat`. The same text is in `docs/INSTALL_WITH_USB.md`.
 
-Use **USB and adb** for the first install. It's the cleanest way, and it avoids Android 13's "Restricted setting" block on the reel counter.
 
 1. **On her phone:** Settings → About phone → tap **Build number** 7 times. Then Settings → Developer options → **USB debugging** on.
 2. **PowerShell (admin):**
@@ -100,13 +103,12 @@ Use **USB and adb** for the first install. It's the cleanest way, and it avoids 
    - `usbipd bind --busid <ID>`, then `usbipd attach --wsl --busid <ID>`.
 3. **WSL:**
    - `adb devices`. Tap **Allow** on her phone.
-   - `adb install ~/voice_plushie_editor/release/SaveRoom-1.0.apk`
-4. **Keep USB debugging on.** Updates are installed the same way (Part D). It's only reachable over a cable you plug in and she approves.
+   - `adb install ~/voice_plushie_editor/release/SaveRoom-1.2.apk`
+4. USB debugging can be turned off again afterwards: updates come from the app's Download button.
 5. **Walk her through setup:**
    - the gate (her name, any keycode);
-   - the permissions: notifications, usage access, display over other apps;
-   - the reel counter: Comms → Stats → Turn on;
-   - music controls;
+   - the permissions: notifications, usage access (the daily time limit), display over other apps (time pill, pause card);
+   - the daily limit: Comms → Stats → pick minutes;
    - **on OPPO, Realme, OnePlus, Vivo or Xiaomi phones:** Settings → Battery → Save Room → allow background running.
 6. **Give her the guide:** send `docs/USER_GUIDE.md`, or a PDF of it. Its "Secrets" page holds the riddles.
 
@@ -129,18 +131,18 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 
 ## Part D: making and shipping an update
 
-**Why updates go over USB.** Google Play Protect automatically blocks installing apps from a browser or another app when they use accessibility or a notification listener, because those permissions are often abused for fraud. Ours uses both: the reel counter and the music controls. adb over USB isn't affected. So the phone can learn about an update remotely, but installing always happens from the laptop.
+**How updates reach her.** The update card has a **Download** button; she installs it herself. This works because the app declares none of the permissions Play Protect blocks for browser installs (accessibility, notification listener, SMS). Up to 1.1 it had two of them (reel counter, music listener) and needed USB. **Keep it that way:** never add one of those, or updates break for everyone.
 
 1. **Make the change:** yourself, or with Claude or Mikasa helping. Work as patches.
-2. **Test with a debug build** on your phone: `./gradlew clean && plushie build`.
+2. **Test on your phone** without releasing: `tools/try_on_phone.sh` (`tools/try_on_phone.sh file` tests the Play Protect path).
 3. **Commit:** `git add -A && git commit -m '...' && git push`
 4. **Release:** `tools/release.sh 1.1 'One line: what is new'`, then its publish steps:
    1. push the code and tag;
    2. create the GitHub release with `SaveRoom.apk` and check it says **Latest**;
    3. push `version.json`.
 
-   Her app then shows **"Update 1.1 is ready"** on home, so she knows to bring her phone over.
-5. **Install on her phone:** connect USB (Part B, steps 1–3; USB debugging stays on), then:
+   Her app then shows **"Update 1.1 is ready"** with a **Download** button. That's it.
+5. **Backup only, over USB:** connect USB (Part B, steps 1–3), then:
    ```bash
    cd ~/voice_plushie_editor/android_plushie && tools/update_phone.sh
    ```
@@ -150,7 +152,7 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 
 **Never** change `applicationId` (`com.raccoon.plushie`), and never sign with a different key. Either one breaks updates.
 
-**Optional: appeal.** If you want browser updates to work one day, you can file a Play Protect appeal explaining the app is a personal focus app and why it uses accessibility (counting reels, with no screen content) and notification access (music controls only). If it's accepted, browser installs would stop being blocked. No code change is needed.
+
 
 ---
 
@@ -159,14 +161,14 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
 | Problem | Fix |
 |---|---|
 | Build fails with `Zone.Identifier` | `find . -name '*:Zone.Identifier' -delete` |
-| `plushie build` hangs at "waiting for device" | Reconnect USB: in PowerShell (admin), `usbipd attach --wsl --busid 2-5` |
+| "No phone connected" / "waiting for device" | Reconnect USB: in PowerShell (admin), `usbipd attach --wsl --busid 2-5` |
 | APK is suddenly huge (100+ MB) | Debug builds keep dead space: run `./gradlew clean` and build again |
-| Reel counter stops counting | Phone Settings → Accessibility → Save Room reel counter → off, then on. Allow background running in Battery settings. |
-| "Restricted setting" when enabling the counter | App info → ⋮ (top right) → Allow restricted settings |
+| Pause card or time pill doesn't appear | Usage access and Display over other apps must be on. Allow background running in Battery settings. The minutes are still right (they come from Android's records). |
+| Music buttons do nothing | Start the song once in the music app; Play then resumes the last app that played. |
 | Poster doesn't appear | Check the raw URL in a browser, wait 5 minutes, then close and reopen the app. Check `--days` hasn't expired it. |
 | No "update is ready" card | `version_code` in `version.json` must be **higher** than the installed one, and `apk_url` must point to `save-room-feed/releases/...` |
 | Update won't install ("App not installed") | It was signed with a different key, or the APK is a debug build. Always use `tools/release.sh`. |
-| "Harmful app blocked" / Play Protect blocks the install | Expected when installing from a browser or file. Install over USB: `tools/update_phone.sh` |
+| "Harmful app blocked" / Play Protect blocks the install | Shouldn't happen from 1.2. Check nothing new declares accessibility, a notification listener or SMS. Meanwhile install over USB: `tools/update_phone.sh` |
 | Release build crashes but debug works | Code shrinking removed something. Add a `-keep` rule in `app/proguard-saveroom.pro`. |
 | A sprite shows as "St.1" or "BREACH" text | A drawable is missing or misnamed. Names must be `[a-z0-9_]`. See HANDOFF "Gotchas". |
 | Terminal stuck at `dquote>` after a command with `!` | zsh treats `!!` as "repeat last command". Press Ctrl+C, use single quotes, or add `setopt NO_BANG_HIST` to `~/.zshrc` once |
@@ -181,7 +183,7 @@ cd ~/save-room-feed && git add posters.json && git commit -m "poster: exam week"
   cd ~/mikasa && git add docs/scrolls/plushie.md && git commit -m "scroll: plushie app runbook"
   ```
   The commit hook re-indexes, so Mikasa can answer from it.
-- **Good questions to ask Mikasa:** "how do I send a poster", "steps to release 1.2", "reel counter stopped, what now".
+- **Good questions to ask Mikasa:** "how do I send a poster", "steps to release 1.2", "pause card isn't showing, what now".
 - **For code changes**, give Claude (or Mikasa's cloud bridge) `docs/HANDOFF.md` plus the file you want changed. Ask for a patch. Apply it with `git apply --check` first.
 - **Privacy rule:** her app data never goes to Mikasa or anywhere else unless she chooses to share it.
 

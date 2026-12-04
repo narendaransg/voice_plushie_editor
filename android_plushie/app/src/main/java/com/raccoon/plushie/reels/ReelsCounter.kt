@@ -1,15 +1,12 @@
 package com.raccoon.plushie.reels
 
-import android.content.ComponentName
-import android.content.Context
-import android.provider.Settings
 import com.raccoon.plushie.data.PlushieState
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Shared reel-counting rules: daily rollover, per-app counts, cap crossing. */
+/** Day rules shared by the app-time limit, the charts, the calendar and the streak. Counting lives in [AppTime]. */
 object ReelsCounter {
     const val PKG_INSTAGRAM = "com.instagram.android"
     const val PKG_YOUTUBE = "com.google.android.youtube"
@@ -24,7 +21,7 @@ object ReelsCounter {
     }
 
     /**
-     * New day: yesterday's reels go into the 7-day, weekly and monthly charts, today's counts start
+     * New day: yesterday's restricted-app minutes go into the 7-day, weekly and monthly charts, today's counts start
      * at 0, the calendar clears when the month changes, and the streak resets if a day was missed.
      */
     fun rollover(s: PlushieState, today: String = todayKey()): PlushieState {
@@ -62,29 +59,5 @@ object ReelsCounter {
             else -> 1
         }
         return s.copy(lastFocusDayKey = today, focusStreakDays = streak, activeCalendarDays = s.activeCalendarDays + dayOfMonth)
-    }
-
-    /** Adds [n] reels for [pkg]. Returns the new state and whether this crossed the daily cap. */
-    fun add(s0: PlushieState, pkg: String, n: Int): Pair<PlushieState, Boolean> {
-        val s = rollover(s0)
-        val next = s.dailyReelsWatched + n
-        val crossed = s.dailyReelsWatched <= s.dailyReelsCap && next > s.dailyReelsCap
-        val over = next > s.dailyReelsCap
-        val series = s.reelsDaySeries.toMutableList().apply { if (isNotEmpty()) this[lastIndex] = next }
-        return s.copy(
-            dailyReelsWatched = next,
-            instaReelsToday = s.instaReelsToday + if (pkg == PKG_INSTAGRAM) n else 0,
-            ytShortsToday = s.ytShortsToday + if (pkg == PKG_YOUTUBE) n else 0,
-            estimatedSessionReels = s.estimatedSessionReels + n,
-            reelsDaySeries = series,
-            breachAlertActive = over || s.breachAlertActive,
-            breachActive = over || s.breachActive
-        ) to crossed
-    }
-
-    fun watcherEnabled(context: Context): Boolean {
-        val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-        val me = ComponentName(context, ReelsWatcherService::class.java).flattenToString()
-        return enabled.split(':').any { it.equals(me, ignoreCase = true) }
     }
 }

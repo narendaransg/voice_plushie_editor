@@ -1,16 +1,16 @@
 u got this!!!  -  How to install (or update) using a USB cable
 =================================================================
 
-Why a cable? This app has two special helpers: a reel counter and music
-controls. Android protects you by blocking apps like this when they come from
-a download or a chat app. Installing from a computer over a cable is allowed,
-and it's safe.
+Most people don't need this: the app installs straight from the phone
+(see HOW_TO_INSTALL_ON_PHONE.txt, about 2 minutes). Use the cable way only if
+that doesn't work on your phone, or if you have no internet on the phone.
 
 You need: a Windows laptop or PC, your phone, and a USB cable that can carry
 data. (Some cheap cables only charge. If the phone isn't found, try another
 cable.)
 
-You only do steps 1 and 2 once. Updates later are just step 3 again.
+You only do steps 1 and 2 once. (Updates normally come from the Download
+button in the app. Step 3 again also works.)
 
 -----------------------------------------------------------------
 STEP 1 - Get the installer ready on the computer (one time, 3 minutes)
@@ -56,8 +56,8 @@ After installing - first time only
 -----------------------------------------------------------------
  - Allow the permissions the app asks for. The user guide explains each one.
  - OPPO, Realme, OnePlus, Vivo, Xiaomi: Settings -> Battery -> u got this!!!
-   -> allow background activity. Otherwise the phone may stop the reel
-   counter.
+   -> allow background activity. Otherwise the time pill and the pause card
+   may not appear. (Your minutes are still counted right.)
  - You can leave USB debugging on for future updates. It only works over a
    cable that you plug in and approve.
 

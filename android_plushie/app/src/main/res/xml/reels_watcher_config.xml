@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- Only Instagram and YouTube, only scroll events, and no access to screen content. -->
-<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeViewScrolled"
-    android:packageNames="com.instagram.android,com.google.android.youtube"
-    android:accessibilityFeedbackType="feedbackGeneric"
-    android:notificationTimeout="200"
-    android:canRetrieveWindowContent="false"
-    android:description="@string/reels_watcher_description" />

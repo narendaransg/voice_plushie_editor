@@ -13,8 +13,8 @@ data class AppUpdate(val versionCode: Long, val versionName: String, val apkUrl:
 
 /**
  * Reads version.json from the public feed repo. If it lists a newer version, home shows an
- * update card; tapping it opens the APK download in the browser. Only links to this project's
- * own GitHub releases are accepted.
+ * update card whose Download button opens [AppUpdate.apkUrl] in the browser.
+ * Only links to this project's own GitHub releases are accepted.
  */
 object UpdateChecker {
     private const val VERSION_URL = "${RemotePosterRepository.FEED_BASE}/version.json"

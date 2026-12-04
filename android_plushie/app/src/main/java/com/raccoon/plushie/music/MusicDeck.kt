@@ -1,23 +1,16 @@
 package com.raccoon.plushie.music
 
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.media.MediaMetadata
-import android.media.session.MediaController
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
-import android.provider.Settings
-import androidx.core.app.NotificationManagerCompat
+import android.media.AudioManager
+import android.os.SystemClock
+import android.view.KeyEvent
 
-data class NowPlaying(
-    val title: String,
-    val artist: String,
-    val appLabel: String,
-    val playing: Boolean
-)
-
-/** Play/pause/skip for whatever music app is playing. Reads track title and artist only. */
+/**
+ * Play/pause/skip for whatever music app is playing, using the same signals as headphone
+ * buttons. Needs no permission (no notification access), so Play Protect allows browser
+ * installs. The trade-off: the app can't see the song name, only whether music is playing.
+ */
 object MusicDeck {
 
     /** Music apps: never blocked by the focus shield, and offered by "Open music". */
@@ -32,46 +25,25 @@ object MusicDeck {
         "com.soundcloud.android" to "SoundCloud"
     )
 
-    fun hasAccess(context: Context): Boolean =
-        NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+    private fun audio(context: Context): AudioManager? =
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    fun openAccessSettings(context: Context) {
+    /** True while any app is playing audio. */
+    fun isPlaying(context: Context): Boolean = audio(context)?.isMusicActive == true
+
+    private fun press(context: Context, keyCode: Int) {
+        val am = audio(context) ?: return
+        val t = SystemClock.uptimeMillis()
         runCatching {
-            context.startActivity(
-                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, keyCode, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, keyCode, 0))
         }
     }
 
-    private fun controller(context: Context): MediaController? = runCatching {
-        if (!hasAccess(context)) return null
-        val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return null
-        val sessions = msm.getActiveSessions(ComponentName(context, MediaListener::class.java))
-        sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: sessions.firstOrNull()
-    }.getOrNull()
-
-    fun read(context: Context): NowPlaying? {
-        val c = controller(context) ?: return null
-        val meta = c.metadata
-        val title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty()
-        val artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST).orEmpty()
-        return NowPlaying(
-            title = title.ifBlank { "Unknown track" },
-            artist = artist,
-            appLabel = MUSIC_APPS[c.packageName] ?: "Music",
-            playing = c.playbackState?.state == PlaybackState.STATE_PLAYING
-        )
-    }
-
-    fun togglePlay(context: Context) {
-        val c = controller(context) ?: return
-        if (c.playbackState?.state == PlaybackState.STATE_PLAYING) c.transportControls.pause()
-        else c.transportControls.play()
-    }
-
-    fun next(context: Context) { controller(context)?.transportControls?.skipToNext() }
-    fun previous(context: Context) { controller(context)?.transportControls?.skipToPrevious() }
+    /** Pauses if playing; otherwise resumes the music app that played last. */
+    fun togglePlay(context: Context) = press(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+    fun next(context: Context) = press(context, KeyEvent.KEYCODE_MEDIA_NEXT)
+    fun previous(context: Context) = press(context, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
 
     /** Opens the first installed music app. Returns false if none is installed. */
     fun openMusicApp(context: Context): Boolean {

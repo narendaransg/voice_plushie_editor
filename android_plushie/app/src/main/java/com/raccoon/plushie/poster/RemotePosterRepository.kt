@@ -46,7 +46,7 @@ object RemotePosterRepository {
         SaveRoomPoster("spot-shop", "Supply drop in the shop", "Energy Rations and Scout Beacons are in stock.", SPOT_BADGE, targetSection = "MARKETPLACE", ctaLabel = "Visit the shop"),
         SaveRoomPoster("spot-squad", "The squad wants to cheer", "Open the Motivation Corner and let them dance.", SPOT_BADGE, targetSection = "MOTIVATION", ctaLabel = "Squad cheer"),
         SaveRoomPoster("spot-backup", "Keep your progress safe", "Save a backup file once a week, to your phone or Drive.", SPOT_BADGE, targetSection = "SETTINGS", ctaLabel = "Back up now"),
-        SaveRoomPoster("spot-loop", "One step up the loop", "Check what today's level asks for: focus, reels cap, outdoors.", SPOT_BADGE, targetSection = "LEVELS", ctaLabel = "Open 30-Lv Loop"),
+        SaveRoomPoster("spot-loop", "One step up the loop", "Check what today's level asks for: focus, app-time limit, outdoors.", SPOT_BADGE, targetSection = "LEVELS", ctaLabel = "Open 30-Lv Loop"),
         SaveRoomPoster("spot-riddle-1", "Static on the radio…", "\"Three bring eyes in the sky, five a gift from above, seven the bird.\" Whoever sent this was counting something.", RIDDLE_BADGE),
         SaveRoomPoster("spot-riddle-2", "A message scratched on the wall", "\"The number 115 hums in these walls. Say it at the door.\"", RIDDLE_BADGE),
         SaveRoomPoster("spot-riddle-3", "Someone left a note", "\"Psst — hold your finger on the title up top. The Save Room keeps secrets.\"", RIDDLE_BADGE)
