@@ -15,7 +15,7 @@ import java.util.Calendar
  * Every poster the creator publishes reaches her as a notification, and so does every new version.
  *
  * - The feed is checked at most every [CHECK_EVERY_MS] from whichever background service is alive
- *   (pet care tick, app-time watch), so a poster arrives within about 20 minutes of GitHub showing it.
+ *   (pet care tick, app-time watch). With GitHub's own ~5-minute cache, a poster arrives 5–10 minutes after the push.
  * - Each poster and each version is notified once. Several new posters each get their own notification.
  * - Quiet hours 23:00–07:00 (it arrives at 07:00), unless the poster says "notify_anytime" (make_poster.py --anytime).
  * - Never during a focus block; it waits until the block ends.
@@ -30,7 +30,7 @@ object PosterNotifier {
     private const val KEY_NOTIFIED = "notified_ids"
     private const val KEY_SEEDED = "seeded"
     private const val KEY_VERSION = "notified_version"
-    private const val CHECK_EVERY_MS = 20 * 60 * 1000L
+    private const val CHECK_EVERY_MS = 5 * 60 * 1000L
     private const val UPDATE_NOTIF_ID = 7739
 
     @Volatile private var lastCheckMs = 0L

@@ -7,7 +7,7 @@
   python3 tools/make_poster.py sections          # valid --cta sections
 
 Then publish:  cd ~/save-room-feed && git add posters.json && git commit -m "poster" && git push
-Phones get it as a notification within about 25 minutes (GitHub refresh ~5 min + the app's 20-minute check),
+Phones get it as a notification 5-10 minutes after the push (GitHub refresh ~5 min + the app's 5-minute check),
 and see it on the home screen when the app opens. Between 23:00 and 07:00 the notification waits until 07:00,
 unless you add --anytime (for a midnight wish).
 Set FEED_DIR to use another folder. This script never pushes by itself.

@@ -96,7 +96,7 @@ Version numbers: **1.x** for new features, **1.x.y** for fixes only.
 python3 tools/make_poster.py add "Title" "Message" --cta SECTION "Button" --days 7
 cd ~/save-room-feed && git add posters.json && git commit -m poster && git push
 ```
-- **She gets every poster as a notification,** about 25 minutes after you push. Each poster arrives once. If she opens the app first, she sees it there instead.
+- **She gets every poster as a notification,** 5–10 minutes after you push. Each poster arrives once. If she opens the app first, she sees it there instead.
 - Between 23:00 and 07:00 it waits until 07:00. Add `--anytime` to skip that, for example for a midnight birthday wish.
 - A new release notifies her too ("Update 1.x is ready"), once per version.
 
