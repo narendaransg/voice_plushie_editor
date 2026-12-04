@@ -2,7 +2,9 @@
 
 *A focus haven for you and your plushie squad.*
 
-Welcome to **u got this!!!**. Inside it is the Save Room: It's a cosy little base where your plushie squad helps you focus, keeps reels in check, and grows a garden while you work.
+Welcome to **u got this!!!**. Inside it is the Save Room: It's a cosy little base where your plushie squad helps you focus, keeps scrolling in check, and grows a garden while you work.
+
+**Two versions.** *Lite* has everything except the music play/pause buttons; it installs from your phone and updates itself with a Download button. *Full* adds the music buttons and is installed from a laptop with a USB cable. Settings shows which one you have. You can switch any time and keep your progress.
 
 ---
 
@@ -19,7 +21,7 @@ Welcome to **u got this!!!**. Inside it is the Save Room: It's a cosy little bas
 | **Save Room** (house) | The focus timer, today's top 3 tasks, the daily Mystery Box, posters |
 | **Sanctuary** (heart) | Pets & Garden, the RE Rewards Vault, and the Shop |
 | **Attaché** (calendar) | Tasks, your focus-streak Calendar, and Challenges |
-| **Comms** (bell) | Motivation Corner, reel Stats, the 30-Level Loop, History, and Settings |
+| **Comms** (bell) | Motivation Corner, app-time Stats, the 30-Level Loop, History, and Settings |
 
 The small pills under the top bar switch between the pages inside a tab.
 
@@ -36,8 +38,8 @@ The small pills under the top bar switch between the pages inside a tab.
 - **If Android closes the app mid-block,** don't worry. The block picks up where it was when you reopen the app.
 
 ### Music
-- The music card controls Spotify, YouTube Music, JioSaavn and others without leaving the Save Room.
-- Tap **Connect music controls** once and allow *Save Room music controls*. Android calls this "notification access". The app only reads the song name and artist. It ignores your notifications and stores nothing.
+- **Lite:** the music card opens your music app in one tap. Music apps are never blocked during focus.
+- **Full:** the music card controls Spotify, YouTube Music, JioSaavn and others without leaving the Save Room. Tap **Connect music controls** once and allow *Save Room music controls*. Android calls this "notification access". The app only reads the song name and artist. It ignores your notifications and stores nothing.
 
 ## 4. Tasks and the calendar
 
@@ -65,21 +67,18 @@ The small pills under the top bar switch between the pages inside a tab.
 
 ## 6. Breaches
 
-A **breach** happens if you break focus during a block or go over your daily reel cap. While a breach is active, your pets and garden are in quarantine. Cure it from the home screen with a **Green Herb**, a **First Aid Spray** or a **Scout Beacon**.
+A **breach** happens if you break focus during a block or go over your daily app-time limit. While a breach is active, your pets and garden are in quarantine. Cure it from the home screen with a **Green Herb**, a **First Aid Spray** or a **Scout Beacon**.
 
-## 7. Reels
+## 7. Daily time limit (Instagram & YouTube)
 
-- **Comms → Stats** shows today's count, split by Instagram and YouTube, plus 7-day, weekly and monthly charts.
-- **Automatic counting (Instagram):**
-  1. On the Stats card, tap **Turn on**.
-  2. Turn on *Save Room reel counter*.
-
-  It counts one reel per new reel: not taps, not the feed. It can't read your screen, messages or typing. It only learns that you moved to a new reel.
-- **YouTube Shorts:** tap **+1** on the little pill at the top of the screen.
-- **Daily cap:** set it with −5 / +5 on the Stats screen. When you open a reels app after reaching it, a pause card appears.
+- **Comms → Stats** shows today's minutes in Instagram and YouTube, against your daily limit, plus 7-day, weekly and monthly charts.
+- **It counts by itself.** The minutes come from Android's own screen-time records (usage access): the time those apps are open on your screen. All of YouTube counts, not only Shorts. It never sees what you watch, read or type.
+- **The pill:** while you're in Instagram or YouTube, a small pill at the top shows *Today: 12 min / 30 min*.
+- **Daily limit:** pick 15, 30, 45, 60 or 90 minutes on the Stats screen, or fine-tune with −5 / +5.
+- **The pause card:** once you reach the limit, opening Instagram or YouTube shows a pause card.
   - Breathe for 10 seconds.
   - Then choose **Back to Save Room** (your pet gets +3 bond, once a day) or **Open anyway** for 5 minutes.
-- **OPPO / Realme / OnePlus phones:** go to Settings → Battery → Save Room → allow background running. Otherwise the phone may switch the counter off.
+- **OPPO / Realme / OnePlus phones:** go to Settings → Battery → u got this!!! → allow background running. Otherwise the pause card may not appear. (Your minutes are still counted right.)
 
 ## 8. Reminders and the Leon overlay
 
@@ -96,10 +95,9 @@ A **breach** happens if you break focus during a block or go over your daily ree
 | Permission | Why |
 |---|---|
 | Notifications | Task alarms, reminders, breach alerts |
-| Usage access | Knowing when Instagram or YouTube is open, for the shield and the pill |
-| Display over other apps | The reels pill, the pause card and the Leon overlay |
-| Accessibility: reel counter (optional) | Counting reels automatically |
-| Notification access: music (optional) | Play, pause and skip from the music card |
+| Usage access | How long Instagram and YouTube were open today (the time limit), and the focus shield |
+| Display over other apps | The time pill, the pause card and the Leon overlay |
+| Notification access: music (Full version, optional) | Play, pause and skip from the music card |
 
 Everything stays on your phone. The app only goes online to check for posters and updates.
 
@@ -108,7 +106,9 @@ Everything stays on your phone. The app only goes online to check for posters an
 - **Backup:**
   - Settings → **Save backup file** stores all your progress in a file you choose: your phone or Google Drive. Do it now and then.
   - **Restore** brings a backup back. It asks first.
-- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Bring your phone over and it gets installed with a cable in a minute, or use the USB kit on any Windows PC (see "Installing with a USB cable"). Your progress stays. (Android doesn't allow this app to update from the browser, because of the reel counter and music controls.)
+- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Your progress always stays.
+  - **Lite:** tap **Download**, open the file, tap **Update**.
+  - **Full:** it's installed with a USB cable in a minute: on the creator's laptop, or with the USB kit on any Windows PC (see "Installing with a USB cable"). Android doesn't let the Full version update from the browser, because of the music controls.
 
 ## 11. Secrets 🔍
 

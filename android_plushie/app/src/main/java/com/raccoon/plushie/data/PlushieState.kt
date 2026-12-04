@@ -118,31 +118,31 @@ object ProgressionCatalog {
     )
 
     val levels30: List<LevelTemplate> = listOf(
-        LevelTemplate(1, "First Save", "Complete 1 focus block & stay under daily Reels cap", "10m sunlight / balcony break (Strava proof optional)", 80),
+        LevelTemplate(1, "First Save", "Complete 1 focus block & stay under the daily app-time limit", "10m sunlight / balcony break (Strava proof optional)", 80),
         LevelTemplate(2, "Steady Ink", "Complete focus block & finish tasks", "15m phone-free outdoor walk", 90),
-        LevelTemplate(3, "Scroll Brake", "Stay under daily Reels cap", "10m outdoor stretch + hydrate with water", 100),
+        LevelTemplate(3, "Scroll Brake", "Stay under the daily app-time limit", "10m outdoor stretch + hydrate with water", 100),
         LevelTemplate(4, "Deep Current", "Finish focus block in Save Room", "20m golden-hour outdoor check-in", 110),
         LevelTemplate(5, "First Grove", "Nurture 3x3 garden plot & stay focused", "25m park, coastal, or tree-lined walk", 125),
         LevelTemplate(6, "Morning Bell", "Complete a morning focus block", "15m fresh morning air before social apps", 115),
         LevelTemplate(7, "Clean Slate", "Complete to-do tasks cleanly", "Walk or cycle for a local errand", 120),
-        LevelTemplate(8, "Zero Doom", "Keep daily Reels under cap", "45m screen-free evening wind-down", 130),
+        LevelTemplate(8, "Zero Doom", "Keep daily app time under the limit", "45m screen-free evening wind-down", 130),
         LevelTemplate(9, "Iron Ribbon", "Complete focus blocks in one day", "30m outdoor walk, jog, or cycle", 140),
         LevelTemplate(10, "Sanctuary Keeper", "Hold Save Room containment", "Tech-free meal away from screens", 150),
         LevelTemplate(11, "Quiet Mind", "Complete focus block with zero breaches", "15m sky/cloud break outdoors", 145),
-        LevelTemplate(12, "Rhythm Check", "Stay under Reels cap & log progress", "Walk & talk with a friend or family member", 155),
+        LevelTemplate(12, "Rhythm Check", "Stay under the app-time limit & log progress", "Walk & talk with a friend or family member", 155),
         LevelTemplate(13, "Flow State", "Sustained focus session", "40m outdoor exploration on a new route", 160),
         LevelTemplate(14, "Task Surgeon", "Complete tasks cleanly", "Read 10 pages of a physical book outdoors", 165),
         LevelTemplate(15, "Grand Botanist", "Grow 3x3 garden trees & bond pets", "60m weekend outdoor walk or ride", 180),
-        LevelTemplate(16, "Unbreakable", "Low-Reels discipline check", "20m morning daylight walk after waking", 175),
+        LevelTemplate(16, "Unbreakable", "Low app-time discipline check", "20m morning daylight walk after waking", 175),
         LevelTemplate(17, "Marathon Ink", "Complete focus blocks in a week", "Step outside & log a quick nature note", 185),
-        LevelTemplate(18, "Minimalist Monk", "Low Reels + focus blocks", "2+ hours offline outdoor reset", 195),
+        LevelTemplate(18, "Minimalist Monk", "Low app time + focus blocks", "2+ hours offline outdoor reset", 195),
         LevelTemplate(19, "Echoes of Focus", "Deep Save Room session", "45m sunset walk or ride without earbuds", 200),
         LevelTemplate(20, "Vault Sentinel", "Unlock RE Vault relics & stay focused", "Outdoor walk with zero social scrolling", 210),
         LevelTemplate(21, "Amber Lantern", "Complete evening Save Room block", "20m sunset stretch outdoors", 215),
         LevelTemplate(22, "Botanical Surge", "Grow 3x3 garden slots cleanly", "30m nature walk or cycling loop", 220),
         LevelTemplate(23, "Steel Discipline", "Zero breaches across focus blocks", "Hydrate & step outside for 15m", 225),
         LevelTemplate(24, "Ribbon Master", "Finish daily focus & tasks", "Outdoor errand without headphones", 230),
-        LevelTemplate(25, "Noir Cacao", "Maintain streak & Reels discipline", "40m brisk walk or Strava activity", 240),
+        LevelTemplate(25, "Noir Cacao", "Maintain streak & app-time discipline", "40m brisk walk or Strava activity", 240),
         LevelTemplate(26, "Perimeter Watch", "Keep containment intact", "25m park or terrace break", 245),
         LevelTemplate(27, "Grove Warden", "Advance 3x3 saplings toward maturity", "35m outdoor movement", 250),
         LevelTemplate(28, "Typewriter Oath", "Complete deep focus block", "Tech-free evening walk", 260),
@@ -304,8 +304,8 @@ data class PlushieState(
     val firstAidSpraysCount: Int = 1,
     val inkRibbonsCount: Int = 2,
     val petStageOverride: Map<String, Int> = emptyMap(),
-    val dailyReelsWatched: Int = 0,
-    val dailyReelsCap: Int = 15,
+    val dailyReelsWatched: Int = 0,                     // minutes in restricted apps today (see AppTime)
+    val dailyReelsCap: Int = 30,                        // daily limit for restricted apps, in minutes
     val estimatedSessionReels: Int = 0,
     val scrollsPerReel: Int = 2,
     val linkedInstaHandle: String = "",
@@ -342,7 +342,7 @@ data class PlushieState(
     val tasks: List<TodoItem> = listOf(
         TodoItem("t1", "Complete 25m Save Room focus block", false),
         TodoItem("t2", "10-min outdoor sunlight / balcony break", false),
-        TodoItem("t3", "Keep daily Reels under cap", false)
+        TodoItem("t3", "Keep daily app time under the limit", false)
     ),
     val history: List<CompletedEventRecord> = emptyList()
 ) {
@@ -508,8 +508,15 @@ object PlushieStorage {
             val selSpStr = obj.optString("selectedForestSpecies", TreeSpecies.BIRCH.name)
             val selSp = TreeSpecies.entries.firstOrNull { it.name == selSpStr } ?: TreeSpecies.BIRCH
 
-            val reelsWatched = obj.optInt("dailyReelsWatched", 0).coerceAtLeast(0)
-            val daySeries = jsonArrayToIntList(obj.optJSONArray("reelsDaySeries"), List(6) { 0 } + reelsWatched).toMutableList()
+            // Up to 1.1 these fields counted reels; from 1.2 they hold minutes. Old reel numbers are
+            // dropped once (they can't be turned into minutes) and the limit starts at 30 minutes.
+            val inMinutes = obj.optString("limitUnit", "") == "min"
+            val reelsWatched = if (inMinutes) obj.optInt("dailyReelsWatched", 0).coerceAtLeast(0) else 0
+            val daySeries = if (inMinutes) {
+                jsonArrayToIntList(obj.optJSONArray("reelsDaySeries"), List(6) { 0 } + reelsWatched).toMutableList()
+            } else {
+                MutableList(7) { 0 }
+            }
             if (daySeries.isNotEmpty()) daySeries[daySeries.lastIndex] = reelsWatched
 
             PlushieState(
@@ -524,9 +531,9 @@ object PlushieStorage {
                 code115Claimed = obj.optBoolean("code115Claimed", false),
                 energyRations = obj.optInt("energyRations", 0).coerceAtLeast(0),
                 scoutBeacons = obj.optInt("scoutBeacons", 0).coerceAtLeast(0),
-                reelsDayKey = obj.optString("reelsDayKey", ""),
-                instaReelsToday = obj.optInt("instaReelsToday", 0).coerceAtLeast(0),
-                ytShortsToday = obj.optInt("ytShortsToday", 0).coerceAtLeast(0),
+                reelsDayKey = if (inMinutes) obj.optString("reelsDayKey", "") else "",
+                instaReelsToday = if (inMinutes) obj.optInt("instaReelsToday", 0).coerceAtLeast(0) else 0,
+                ytShortsToday = if (inMinutes) obj.optInt("ytShortsToday", 0).coerceAtLeast(0) else 0,
                 calendarMonthKey = obj.optString("calendarMonthKey", ""),
                 lastFocusDayKey = obj.optString("lastFocusDayKey", ""),
                 activeSessionMinutes = obj.optInt("activeSessionMinutes", 25).coerceIn(1, 180),
@@ -561,13 +568,13 @@ object PlushieStorage {
                 firstAidSpraysCount = obj.optInt("firstAidSpraysCount", 1).coerceAtLeast(0),
                 inkRibbonsCount = obj.optInt("inkRibbonsCount", 2).coerceAtLeast(0),
                 dailyReelsWatched = reelsWatched,
-                dailyReelsCap = obj.optInt("dailyReelsCap", 15).coerceIn(5, 80),
-                estimatedSessionReels = obj.optInt("estimatedSessionReels", 0).coerceAtLeast(0),
+                dailyReelsCap = if (inMinutes) obj.optInt("dailyReelsCap", 30).coerceIn(5, 240) else 30,
+                estimatedSessionReels = 0,
                 scrollsPerReel = obj.optInt("scrollsPerReel", 2).coerceIn(1, 10),
                 linkedInstaHandle = obj.optString("linkedInstaHandle", ""),
                 reelsDaySeries = daySeries,
-                reelsMonthSeries = jsonArrayToIntList(obj.optJSONArray("reelsMonthSeries"), List(4) { 0 }),
-                reelsYearSeries = jsonArrayToIntList(obj.optJSONArray("reelsYearSeries"), listOf(0)),
+                reelsMonthSeries = if (inMinutes) jsonArrayToIntList(obj.optJSONArray("reelsMonthSeries"), List(4) { 0 }) else List(4) { 0 },
+                reelsYearSeries = if (inMinutes) jsonArrayToIntList(obj.optJSONArray("reelsYearSeries"), listOf(0)) else listOf(0),
                 breachAlertActive = obj.optBoolean("breachAlertActive", false),
                 breachActive = obj.optBoolean("breachActive", false),
                 isTimerRunning = obj.optBoolean("isTimerRunning", false),
@@ -620,6 +627,7 @@ object PlushieStorage {
             put("code115Claimed", state.code115Claimed)
             put("energyRations", state.energyRations)
             put("scoutBeacons", state.scoutBeacons)
+            put("limitUnit", "min")
             put("reelsDayKey", state.reelsDayKey)
             put("instaReelsToday", state.instaReelsToday)
             put("ytShortsToday", state.ytShortsToday)

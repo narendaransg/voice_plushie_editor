@@ -31,6 +31,15 @@ android {
         }
     }
 
+    // Two editions, same app id and signing key, so either can replace the other and keep progress.
+    //   lite: no notification access, no accessibility -> installs and updates from the browser.
+    //   full: adds music controls (src/full/AndroidManifest.xml) -> installed over USB.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("lite") { dimension = "edition" }
+        create("full") { dimension = "edition" }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true          // drops unused library code (~26 MB -> ~12 MB)

@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="reels_watcher_description">Counts how many reels and shorts you swipe through in Instagram and YouTube, so Save Room can keep your daily cap. It only learns that a swipe happened in those two apps. It cannot read the screen, your messages or anything you type, and it stores nothing except the daily counts.</string>
-</resources>
