@@ -109,7 +109,7 @@ Everything stays on your phone. The app only goes online to check for posters an
 - **Backup:**
   - Settings → **Save backup file** stores all your progress in a file you choose: your phone or Google Drive. Do it now and then.
   - **Restore** brings a backup back. It asks first.
-- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Tap **Download**, open the file, tap **Update**. Your progress stays.
+- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Tap **Download** (it opens in Chrome), open the file, tap **Update**. Your progress stays. If the download sits at "Download pending", tap **Copy link** on the card and paste it into Chrome's address bar.
 
 ## 11. Secrets 🔍
 

@@ -2238,20 +2238,36 @@ private fun MinimalHomeScreen(
                         run {
                             val ctx = LocalContext.current
                             Text(
-                                "Tap Download. When it finishes, open the file and tap Update. The first time, Android asks to allow your browser to install apps: allow it. Your progress stays.",
+                                "Tap Download: it opens in Chrome. When it finishes, open the file and tap Update. The first time, Android asks to allow Chrome to install apps: allow it. Your progress stays.",
                                 color = Color(0xFF9BB5A8),
                                 fontSize = 11.sp
                             )
                             Button(
                                 onClick = {
-                                    runCatching {
+                                    // Open in the Chrome app itself: in-app browser views hand the file to Android's
+                                    // download manager, which can stay stuck at "Download pending" on some phones.
+                                    val uri = Uri.parse(appUpdate.apkUrl)
+                                    val inChrome = runCatching {
                                         ctx.startActivity(
-                                            Intent(Intent.ACTION_VIEW, Uri.parse(appUpdate.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            Intent(Intent.ACTION_VIEW, uri).setPackage("com.android.chrome").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }.isSuccess
+                                    if (!inChrome) runCatching {
+                                        ctx.startActivity(
+                                            Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         )
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Download update", maxLines = 1, softWrap = false) }
+                            TextButton(
+                                onClick = {
+                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("u got this!!! update", appUpdate.apkUrl))
+                                    android.widget.Toast.makeText(ctx, "Link copied. Paste it into Chrome's address bar.", android.widget.Toast.LENGTH_LONG).show()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Stuck at \"pending\"? Copy link", maxLines = 1, softWrap = false) }
                         }
                     }
                 }
