@@ -109,7 +109,7 @@ Everything stays on your phone. The app only goes online to check for posters an
 - **Backup:**
   - Settings → **Save backup file** stores all your progress in a file you choose: your phone or Google Drive. Do it now and then.
   - **Restore** brings a backup back. It asks first.
-- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Tap **Download & install**: it downloads inside the app with a progress bar, then Android asks "Update this app?". Tap **Update**. Your progress stays. The first time only, Android asks you to allow the app to install updates: turn on "Allow from this source" and come back, and it carries on by itself. The app only installs updates signed by the creator.
+- **Updates:** when a new version is out, an **Update is ready** card appears on the home screen. Tap **Copy link & open Chrome**, paste the link into Chrome's address bar (long-press → Paste), then open the downloaded file and tap **Update**. Your progress stays.
 
 ## 11. Secrets 🔍
 

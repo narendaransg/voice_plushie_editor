@@ -44,10 +44,9 @@ After installing - first time only
 Updates
 -----------------------------------------------------------------
 When a new version is out, you get a notification and the home screen
-shows "UPDATE x IS READY". Tap "Download & install": a progress bar
-fills, then Android asks "Update this app?" - tap Update. The first time,
-allow the app to install updates ("Allow from this source"). Your
-progress always stays.
+shows "UPDATE x IS READY". Tap "Copy link & open Chrome", paste the
+link into Chrome's address bar (long-press -> Paste), then do STEP 2
+again (it says "Update" instead of "Install"). Your progress always stays.
 
 -----------------------------------------------------------------
 If something goes wrong

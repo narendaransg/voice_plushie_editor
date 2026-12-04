@@ -2235,7 +2235,35 @@ private fun MinimalHomeScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("UPDATE ${appUpdate.versionName} IS READY", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         if (appUpdate.notes.isNotBlank()) Text(appUpdate.notes, color = Color(0xFFEAF3EE), fontSize = 12.sp)
-                        UpdateInstallPanel(appUpdate)
+                        run {
+                            val ctx = LocalContext.current
+                            // Install the update from Chrome: copy the link, Chrome opens, paste it in the
+                            // address bar. (Installing from inside the app makes Play Protect block the update.)
+                            Text(
+                                "To update: tap the button, then paste the link in Chrome's address bar (long-press → Paste) and tap Install when it's downloaded. Your progress stays.",
+                                color = Color(0xFF9BB5A8),
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                appUpdate.apkUrl,
+                                color = Color(0xFF93C5FD),
+                                fontSize = 10.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF0E1A2A), RoundedCornerShape(6.dp))
+                                    .padding(8.dp)
+                            )
+                            Button(
+                                onClick = {
+                                    val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("u got this!!! update", appUpdate.apkUrl))
+                                    android.widget.Toast.makeText(ctx, "Link copied. Paste it in Chrome's address bar.", android.widget.Toast.LENGTH_LONG).show()
+                                    val chrome = ctx.packageManager.getLaunchIntentForPackage("com.android.chrome")
+                                    if (chrome != null) runCatching { ctx.startActivity(chrome.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Copy link & open Chrome", maxLines = 1, softWrap = false) }
+                        }
                     }
                 }
             }

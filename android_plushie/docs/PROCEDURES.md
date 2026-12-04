@@ -6,7 +6,7 @@ Every change to the app follows one of these. Each is a short list to run top to
 
 ## P0. Golden rules
 
-1. **No blocked permissions, ever:** no accessibility service, notification listener, READ_SMS or RECEIVE_SMS. Play Protect blocks sideloaded installs of any app that declares them, and then updates break for everyone. (REQUEST_INSTALL_PACKAGES, used by the in-app updater, is fine.)
+1. **No blocked permissions, ever:** no accessibility service, notification listener, READ_SMS, RECEIVE_SMS, and no REQUEST_INSTALL_PACKAGES (an in-app updater: 1.3.2 tried it and Play Protect called the app harmful). Play Protect blocks sideloaded installs of any app with them, and then updates break for everyone. Updates go through Chrome.
 2. **Never paste the signing-key password anywhere.** The scripts ask for it with hidden input. The key lives in `~/.android-keys/saveroom.jks`, with a backup in `E:\keys\`.
 3. **Publish order:** GitHub release first, check it says **Latest**, *then* push `version.json`.
 4. **The version only goes up.** Android refuses to install a lower versionCode, so a fix for a bad release is a new, higher release, never a re-upload.

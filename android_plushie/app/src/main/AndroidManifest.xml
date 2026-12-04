@@ -10,12 +10,12 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- In-app updates: lets the app ask Android to install its own new version (she confirms each time) -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.GET_ACCOUNTS" android:maxSdkVersion="22" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <queries>
+        <!-- Chrome: the update card copies the download link and opens Chrome -->
+        <package android:name="com.android.chrome" />
         <package android:name="com.spotify.music" />
         <package android:name="com.google.android.apps.youtube.music" />
         <package android:name="com.jio.media.jiobeats" />
@@ -78,14 +78,5 @@
             android:foregroundServiceType="specialUse" />
         <!-- No accessibility service and no notification listener: Play Protect blocks browser installs of
              apps that declare them. The time limit uses usage access; music uses media-key signals. -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.updates"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/update_paths" />
-        </provider>
     </application>
 </manifest>
