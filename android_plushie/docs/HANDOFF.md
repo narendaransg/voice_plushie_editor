@@ -35,7 +35,9 @@ android_plushie/
     music/MusicDeck.kt       Play/pause/skip via media-key events (AudioManager), like headphone buttons. No permission.
     alarm/TaskAlarmScheduler.kt, TimePickers.kt  Alarms, calendar inserts, breach notifications.
     poster/RemotePosterRepository.kt  Poster feed (FEED_BASE), cache, offline spotlights.
-    update/UpdateChecker.kt  Reads version.json; home shows "update is ready" with a Download button (apk_url).
+    update/UpdateChecker.kt  Reads version.json; home shows "update is ready" (apk_url).
+    update/UpdateInstaller.kt  In-app update: download with progress (cache/updates, FileProvider), check package +
+                             version + signing key, then Android's installer. UpdateInstallPanel.kt is the card UI.
     nav/DeepLinks.kt         Notification → section deep links.
   app/src/main/res/drawable/ WebP sprites (≤512 px short side). Names must be [a-z0-9_].
   docs/                      This file, USER_GUIDE, POSTERS, RELEASING, EASTER_EGGS_SPOILERS.

@@ -48,9 +48,11 @@ After installing - first time only
 -----------------------------------------------------------------
 Updates
 -----------------------------------------------------------------
-When a new version is out, the home screen shows "UPDATE x IS READY"
-with a Download button. Tap it, then do STEP 2 again (it says "Update"
-instead of "Install"). Your progress always stays.
+When a new version is out, you get a notification and the home screen
+shows "UPDATE x IS READY". Tap "Download & install": a progress bar
+fills, then Android asks "Update this app?" - tap Update. The first time,
+allow the app to install updates ("Allow from this source"). Your
+progress always stays.
 
 -----------------------------------------------------------------
 If something goes wrong
